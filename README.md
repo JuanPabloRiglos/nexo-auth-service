@@ -1,0 +1,27 @@
+# NEXO Auth Service
+
+Servicio de identidad central para un portfolio técnico. Este repositorio describe y, en una etapa posterior, implementará autenticación, SSO y autorización de acceso a aplicaciones. El alcance MVP está propuesto para una primera versión demostrable; no representa una implementación existente.
+
+## Alcance MVP
+
+El alcance dual Auth + Realtime como MVP de portfolio está acordado. El diseño técnico, requisitos y parámetros de sesión son propuestas sujetas a review; este repositorio no afirma que estén implementados. El perfil propone cuentas globales `User`, organizaciones `Tenant`, pertenencias `Membership` y habilitaciones `ApplicationAccess`. El alta sería por invitación y el primer método email/password. El servicio no administra roles de negocio de las aplicaciones.
+
+La primera integración de demostración usa un cliente confidencial detrás de un BFF. El perfil de protocolo se implementará mediante una biblioteca OIDC especializada, seleccionada después de AUTH-SPIKE-001. El spike debe comprobar mantenimiento/versiones, integración Fastify, persistencia de sesiones y comportamiento de revocación antes de elegir; no se construirá un protocolo propio.
+
+## Cómo leer la especificación
+
+- [Perfil de arquitectura MVP](docs/architecture-mvp.md): límites de módulos, dependencias y operación.
+- [Capacidad de identidad y acceso](docs/specs/active/AUTH-CAP-001-identity-platform.md): objetivo y evolución por etapas.
+- [Requisitos MVP](docs/specs/active/AUTH-MVP-001-identity-access.md): alcance y aceptación verificable.
+- [Contratos MVP](docs/api/mvp-contracts.md): APIs propias y perfil OIDC esperado.
+- [Modelo de datos MVP](docs/data-model-mvp.md): tablas, invariantes y concurrencia.
+- [Estrategia de pruebas](docs/testing.md): trazabilidad a requisitos y pipeline futuro.
+- [AUTH-009 — Perfil propuesto](docs/adr/AUTH-009-mvp-profile.md): decisiones de alcance para el primer corte.
+
+Los ADR [AUTH-001 a AUTH-008](docs/adr/) y el [modelo conceptual](docs/domain-model.md) conservan las decisiones de dominio. AUTH-009 propone un perfil técnico acotado para el MVP; no reemplaza esos ADR ni fija detalles que dependen del spike.
+
+## Límites explícitos
+
+El MVP no incluye registro público, passkeys, federación social, multi-factor, RBAC de negocio, catálogo global de productos, propagación realtime de revocación, ni una garantía de logout instantáneo de todos los tokens ya emitidos. La autorización de acceso central se limita al Tenant, Membership y ApplicationAccess; cada aplicación mantiene sus propios permisos funcionales.
+
+La especificación complementa los documentos del portfolio: [NEXO-MVP-001](../nexo-architecture/docs/specs/active/NEXO-MVP-001-portfolio.md), [baseline de ingeniería](../nexo-architecture/docs/engineering-baseline.md), [contrato de integración](../nexo-architecture/docs/integration-contract.md), [calidad y operación](../nexo-architecture/docs/quality-and-operations.md) y [roadmap](../nexo-architecture/docs/roadmap.md).

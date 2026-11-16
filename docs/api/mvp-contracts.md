@@ -1,0 +1,120 @@
+# Contratos MVP — APIs de Auth
+
+**Estado:** propuesta de contratos para revisión. Los nombres y campos propios son un perfil de portfolio; no afirman implementación. Los endpoints del protocolo OIDC pertenecen a la biblioteca seleccionada en AUTH-SPIKE-001 y deben publicarse según OIDC Discovery/OIDC Core, no inventarse aquí.
+
+## Convenciones HTTP
+
+JSON UTF-8 en APIs propias con envelope de éxito `{ "data": { ... } }`; errores `{ "error": { "type": "validation_error|authentication_error|authorization_error|conflict|rate_limit|internal_error", "code": "SCREAMING_SNAKE_CASE", "message": "...", "details": [{"field":"...","code":"...","message":"..."}], "requestId": "..." } }`. Éxitos y errores propios incluyen el header `X-Request-Id`; errores conservan además `error.requestId`. Respuestas 204 no llevan body. `details` se omite cuando no aporta; nunca incluir stack, SQL ni valores sensibles. Códigos HTTP: 400 request inválido, 401 falta/invalidación de autenticación, 403 principal autenticado sin permiso, 404 recurso scoped inexistente, 409 conflicto/uso, 202 trabajo aceptado con delivery pendiente, 429 límite, 5xx falla interna. Login, aceptación de invitación antes de validar token y recovery usan respuestas genéricas donde diferenciar identidad permitiría enumeración. Errores OIDC no usan este envelope. Categorías y shape siguen [engineering baseline](../../../nexo-architecture/docs/engineering-baseline.md).
+
+APIs de administración requieren `Authorization: Bearer <access_token>` emitido para audiencia `nexo-auth-management`, expiración corta y scopes/roles requeridos validados server-side con estado actual. El token debe ser access token, nunca ID token.
+
+## APIs propias propuestas
+
+| Operación | Método/ruta propuesta | Actor | Efecto y status |
+|---|---|---|---|
+| Bootstrap operador | Procedimiento local one-shot | Operador inicial | Crea grant y marca en transacción; sin endpoint/master secret |
+| Crear Tenant | `POST /v1/platform/tenants` | `platform_operator` | Crea organización; 201 |
+| Suspender/reactivar Tenant | `PATCH /v1/platform/tenants/{tenantId}` | `platform_operator` | Cambia estado; 200 |
+| Crear Application | `POST /v1/platform/tenants/{tenantId}/applications` | `platform_operator` | App dentro de Tenant; 201 |
+| Suspender/reactivar Application | `PATCH /v1/platform/tenants/{tenantId}/applications/{applicationId}` | `platform_operator` | Cambia estado; 200 |
+| Crear OAuth client | `POST /v1/platform/tenants/{tenantId}/applications/{applicationId}/clients` | `platform_operator` | Cliente técnico y redirects exactos |
+| Provisionar app administrativa Tenant | `POST /v1/platform/tenants/{tenantId}/management-application` | `platform_operator` | Crea una Application reservada `nexo-tenant-admin` + client/BFF administrado por plataforma |
+| Dar acceso al panel admin Tenant | `PUT /v1/platform/tenants/{tenantId}/memberships/{membershipId}/management-access` | `platform_operator` | Asegura Membership + ApplicationAccess a app admin; no concede rol |
+| Conceder/revocar tenant admin | `PUT/DELETE /v1/platform/tenants/{tenantId}/memberships/{membershipId}/roles/tenant-admin` | `platform_operator` | Grant auditado; 200/204 |
+| Suspender/reactivar User global | `PATCH /v1/platform/users/{userId}` | `platform_operator` | Cambia estado global |
+| Crear invitación | `POST /v1/tenants/{tenantId}/invitations` | `platform_operator` o `tenant_admin` scoped | Persiste scopes y delivery pending; post-commit intenta envío; 202 |
+| Contexto de invitación | `POST /v1/invitations/context` | Portador de token | Modo NEW/EXISTING y contexto mínimo tras validar token; no consume; 200 |
+| Aceptar invitación NEW/EXISTING | `POST /v1/invitations/accept` | Portador link; EXISTING además password actual | NEW crea Credential; EXISTING añade acceso sin sesión/tokens; 200 |
+| Reenviar invitación | `POST /v1/tenants/{tenantId}/invitations/{invitationId}/resend` | operador/admin scoped | Rotación + envío post-commit; 202 |
+| OIDC interaction status | `GET /v1/portal/interactions/{interactionId}` | Cookie central de Auth | Contexto mínimo de interacción válida; 200/404 genérico |
+| Continuar login OIDC | `POST /v1/portal/sessions` | Cookie central + interactionId | No es login OAuth alternativo; autentica dentro de interacción; 200 continuation opaca |
+| Estado sesión central | `GET /v1/portal/session` | Cookie host-only de Auth | Perfil mínimo, nunca tokens; 200/401 |
+| Logout central | `DELETE /v1/portal/session` | Cookie host-only + CSRF | Revoca session/grants/refresh atómicamente; 204 |
+| Solicitar recovery | `POST /v1/password-recovery-requests` | Público; `{email}` | Genérico y token anterior invalidado; 202 |
+| Completar recovery | `POST /v1/password-recoveries` | Público con token | Cambia credential y revoca grants; 204 |
+| Suspender Membership / acceso | `PATCH /v1/tenants/{tenantId}/memberships/{membershipId}`, `PUT/DELETE /v1/tenants/{tenantId}/memberships/{membershipId}/applications/{applicationId}` | operador/admin scoped | Cambio auditado y linealizado; 200/204 |
+
+Todas las operaciones listadas pertenecen al alcance MVP, sujetas a la biblioteca OIDC para rutas estándar. `platform_operator` administra Tenant, Application, clients y grants de roles; solo él puede suspender/reactivar User global. Cada Tenant recibe una Application administrativa reservada y client/BFF gestionado por plataforma. Para otorgar `tenant_admin`, primero existe Membership y ApplicationAccess vigentes al cliente administrativo de ese Tenant; luego `platform_operator` hace grant separado. Emitir un token de management y cada request de consola/API requieren Membership, app administrativa activa, ApplicationAccess y role grant vigentes en servidor. No hay endpoint que confiera rol al aceptar invitación ordinaria. No se confía en role claims antiguos. Esto cubre el control plane acotado del portfolio, no IAM general.
+
+### Matriz mínima de autorización administrativa
+
+Los scopes se asignan en servidor únicamente según rol vigente, aplicación administrativa y contexto autorizado; solicitar un scope no concede permisos. Las rutas `/v1/platform/*` requieren `platform_operator` y `platform:manage`, incluidas todas las operaciones sobre Applications administrativas reservadas, sus clients, accesos y roles.
+
+| Rutas tenant-scoped | Scope requerido | Actor y restricciones |
+|---|---|---|
+| `POST /v1/tenants/{tenantId}/invitations` y `POST .../invitations/{invitationId}/resend` | `tenant:invitations:write` | `tenant_admin` de ese Tenant o `platform_operator` con grant vigente y contexto explícito autorizado; scopes de invitación limitados a apps ordinarias |
+| `PATCH /v1/tenants/{tenantId}/memberships/{membershipId}` | `tenant:members:write` | Mismos actores; `tenant_admin` no puede mutar su Membership administrativa ni otra Membership con rol administrativo vigente; operador responsable |
+| `PUT/DELETE /v1/tenants/{tenantId}/memberships/{membershipId}/applications/{applicationId}` | `tenant:access:write` | Mismos actores; app ordinaria del Tenant; nunca acceso a app administrativa reservada por esta ruta |
+
+`tenant_admin` no administra User global, OAuth clients ni roles y no opera fuera de su Tenant. Tampoco puede concederse acceso a una app administrativa ni invitar a ella: las rutas platform son el único camino para esos recursos y requieren operador. No puede modificar Memberships con rol administrativo vigente, propia o ajena; evita escalamiento y bloqueo de administradores. El operador mantiene las mismas comprobaciones de estados vigentes y auditoría.
+
+## Campos de requests y responses propias
+
+Todos los campos de ejemplo son propuestas del contrato NEXO, no extensiones al protocolo OIDC.
+
+| Ruta | Request (campos) | Response de éxito (campos) |
+|---|---|---|
+| `POST /v1/tenants/{tenantId}/invitations` | `email`, `applicationIds[]`, `Idempotency-Key` | `{data:{invitationId,deliveryStatus}}`; 202 |
+| `POST /v1/invitations/context` | `token` | `{data:{mode:"NEW"\|"EXISTING",maskedEmail,tenantName,applications[]}}`; 200; no consume; no-store |
+| `POST /v1/invitations/accept` | NEW: `token`, `newPassword`, `passwordConfirmation`; EXISTING: `token`, `currentPassword` | `{data:{accepted:true}}`; 200, sin sesión/tokens; rechaza campos de credencial de la otra rama |
+| `POST .../invitations/{id}/resend` | `Idempotency-Key` | `{data:{invitationId,deliveryStatus}}`; 202 |
+| `GET /v1/portal/interactions/{interactionId}` | cookie central Auth | `{data:{interactionId,clientName,maskedEmail?,mode}}`; 200 |
+| `POST /v1/portal/sessions` | `interactionId`, `email`, `password` | `{data:{continuation}}`; 200; response no token/cookie de app |
+| `GET /v1/portal/session` | cookie host-only Auth | `{data:{authenticated,user:{id,displayName?},expiresAt}}`; 200 |
+| `DELETE /v1/portal/session` | cookie Auth + CSRF | 204; expiración de cookie central |
+| `POST /v1/password-recovery-requests` | `email`, `Idempotency-Key?` | `{data:{accepted:true}}`; 202, respuesta constante |
+| `POST /v1/password-recoveries` | `token`, `newPassword` | 204; rota credential y revoca grants/sesiones |
+| `POST /v1/platform/tenants` | `name` | `{data:{tenant:{id,status}}}`; 201 |
+| `PATCH /v1/platform/tenants/{tenantId}` | `status` (`active`/`suspended`) | `{data:{tenant:{id,status,updatedAt}}}`; 200 |
+| `POST /v1/platform/tenants/{tenantId}/applications` | `name`, `slug` | `{data:{application:{id,tenantId,status}}}`; 201 |
+| `PATCH /v1/platform/tenants/{tenantId}/applications/{applicationId}` | `status` (`active`/`suspended`) | `{data:{application:{id,tenantId,status,updatedAt}}}`; 200 |
+| `POST /v1/platform/tenants/{tenantId}/applications/{applicationId}/clients` | `name`, `clientType`, `redirectUris[]`, `postLogoutRedirectUris[]` | `{data:{client:{clientId,applicationId,clientType,status},clientSecret?}}`; 201 |
+| `POST /v1/platform/tenants/{tenantId}/management-application` | `adminBffRedirectUris[]` | `{data:{application:{id,tenantId,status},client:{clientId,status}}}`; client secret se entrega solo a BFF de Auth, nunca al tenant admin |
+| `PUT /v1/platform/tenants/{tenantId}/memberships/{membershipId}/management-access` | sin body | `{data:{applicationAccess:{membershipId,applicationId,status}}}`; 200 |
+| `PUT /v1/platform/tenants/{tenantId}/memberships/{membershipId}/roles/tenant-admin` | sin body; requiere management ApplicationAccess vigente | `{data:{grantId,status}}`; 200 |
+| `DELETE /v1/platform/tenants/{tenantId}/memberships/{membershipId}/roles/tenant-admin` | sin body | 204 |
+| `PATCH /v1/platform/users/{userId}` | `status` (`active`/`suspended`) | `{data:{user:{id,status,updatedAt}}}`; 200 |
+| `PATCH /v1/tenants/{tenantId}/memberships/{membershipId}` | `status` (`active`/`suspended`) | `{data:{membership:{id,tenantId,userId,status,updatedAt}}}`; 200 |
+| `PUT/DELETE /v1/tenants/{tenantId}/memberships/{membershipId}/applications/{applicationId}` | PUT/DELETE sin body inicial | `{data:{applicationAccess:{membershipId,applicationId,status}}}` o 204 |
+
+La operación de roles tiene actor/endpoint explícito separado de la invitación. El bootstrap inicial crea grant de `platform_operator` y marca one-shot en una transacción. Grants posteriores requieren procedimiento seguro y auditado con actor platform; no se configura un master secret HTTP. La herramienta de administración puede ser un cliente confidencial con scopes limitados; cada operación valida grant y Membership/ApplicationAccess vigentes.
+
+Los responses deben tener DTOs explícitos; `clientSecret` se entrega exactamente una vez y no vuelve a consultarse. Si el cliente se recrea, se rota el secreto por procedimiento administrativo auditado. Paginación para listados que se agreguen después: `limit` acotado, `cursor` opaco y `nextCursor` nullable; no agregar listados abiertos si el MVP no los necesita.
+
+## Campos de dominio y límites
+
+IDs opacos (formato se decide en implementación), timestamps UTC ISO-8601. `email` se normaliza para lookup y unicidad; no se devuelve en listas cross-tenant sin necesidad. `applicationIds` se valida que pertenezcan al path Tenant. Password solo en requests TLS, nunca response/log. Token de invitación y recovery solo se aceptan por flujo correspondiente, expiran y son de un uso. La aceptación NEW verifica email mediante la invitación; no hay endpoint de verificación aparte.
+
+`POST /v1/invitations/context` devuelve 200 y modo/contexto mínimo solo con token válido; token inexistente, expirado, usado o revocado devuelve 400 `INVITATION_INVALID` genérico. Context y accept usan `Cache-Control: no-store`, `Referrer-Policy: no-referrer` y el mismo limitador compartido propuesto: 30 solicitudes/IP/15 min y 5/token hash/15 min, con almacén de claves acotado y rechazo al saturarse. No exponer el token ni sus hashes en logs. Context no consume el token ni garantiza la rama de aceptación.
+
+El modo mostrado por el cliente nunca es autoritativo: aceptación decide bajo transacción y unicidad de email normalizado. NEW requiere password y confirmación coincidentes; EXISTING exige `currentPassword` contra Credential actual, User activo y email verificado coincidente. No necesita sesión SSO ni interacción OIDC; no cambia Credential ni crea sesión/tokens. Se rechazan otros campos de credencial. Si desde context NEW el email pasó a existir, devolver 409 `INVITATION_CONTEXT_CHANGED` sin consumir invitación ni sobrescribir password; la UI vuelve a consultar contexto y solicita `currentPassword`. Nunca convertir automáticamente NEW en EXISTING. Cuenta o Membership suspendida no se reactiva por invitación.
+
+Claims/campos OIDC no se redefinen como protocolo NEXO propietario. Perfil requerido: issuer configurado, `sub` opaco estable para User, `aud` acorde al cliente/resource, `exp`, `iat`, `nonce` cuando corresponda, `auth_time` si requerido por biblioteca y claims Tenant/Application solo cuando autorización se verificó. No incluir roles de negocio. Access token: audiencia de API consumidora; ID token: audiencia del cliente y solo prueba login. Firmas/algoritmos según biblioteca/política; validar `iss`, `aud`, `exp`, `nbf`, `alg`, `kid`, sin `alg=none` y con allowlist.
+
+## Perfil OIDC
+
+La aplicación inicia Authorization Code + PKCE S256; cliente confidencial BFF genera/valida `state`/`nonce`, registra PKCE verifier de manera server-side y callback exacto. Provider Auth valida client, redirect URI exacta y PKCE en autorización/code exchange. Code es corto y de un uso; exchange vuelve a comprobar estado actual de User/Tenant/Application/Membership/Access. La biblioteca procesa interacción del usuario por un `interactionId` opaco, corto, vinculado en servidor al request OIDC y no reusable; `POST /v1/portal/sessions` autentica dentro de esa interacción. Si no hay interacción OIDC válida, la ruta no emite sesión ni continuación. La continuación es opaca, ligada a la interacción y validada por Auth; nunca un redirect URL arbitrario. Endpoints estándar (discovery, authorize, token, JWKS, logout si soportado) y parámetros exactos los determina el spike. No mantener login propietario que emita tokens OAuth al margen del protocolo.
+
+El JWT válido no elimina la necesidad de que cada operación administrativa valide access token audience/scopes y relaciones vigentes en servidor. Para API de negocio, el consumidor valida access token (audience incluida) y permisos locales. Con token de 300 s + leeway 30 s, 330 s es límite nominal solo con relojes issuer/consumer alineados; el bound real agrega el desfase entre ellos. Para prometer 330 s real, presupuesto combinado de leeway+clock drift debe ser <=30 s. Cache u offline validation añade su propia ventana y no queda cubierta.
+
+## Origen, cookies, logout y CSRF
+
+Propuesta de demo: `identity.example.test` es el origen público compartido de Portal y Auth; reverse proxy sirve las páginas Astro SSR del Portal y reenvía `/oidc/*` y `/v1/*` a Auth. Auth es dueño del cookie SSO host-only (sin `Domain` compartido), de su emisión y validación; Portal no maneja tokens, no crea sesión de negocio ni borra cookies de otros hosts. Las aplicaciones demo viven en orígenes separados: cada BFF guarda tokens server-side y usa su propia cookie host-only. Auth emite el resultado OIDC para el BFF; no comparte cookie entre dominios.
+
+Mutaciones desde browser usan CSRF y validación Origin según perfil. Logout local pertenece a la aplicación/BFF y termina solo su cookie/sesión. Logout central revoca sesión/grants/refresh en Auth e impide canje/refresh; no puede borrar cookies host-only de otros BFFs. Ninguno retira criptográficamente access token ya emitido, que vence por `exp`.
+
+## Errores y estados por operación
+
+| Resultado | Status |
+|---|---|
+| Create Tenant/Application/client | 201 |
+| Suspend/reactivate Tenant/Application/User | 200 |
+| Invitation create/resend, recovery request postcommit | 202 genérico con delivery pending/failed sin bearer |
+| Accept invite, portal interaction/session, membership/access mutation | 200; delete/revoke mantiene 204 |
+| Recovery complete, logout, delete/revoke | 204 |
+| Session status | 200 autenticada, 401 sin sesión |
+| Invalid credentials / no autorizado / scoped resource | 401 / 403 o 404 según si revelar el recurso es seguro |
+| Invalid/expired/replayed invitation/recovery token | 400 genérico tras token presentation; 409 cuando identidad/contexto autenticado está establecido |
+| Throttled | 429 + `Retry-After`, sin revelar email |
+
+Ejemplos de códigos estables propios: `INVALID_REQUEST`, `INVALID_CREDENTIALS`, `INVITATION_INVALID`, `INVITATION_CONTEXT_CHANGED`, `TOKEN_EXPIRED`, `ACCESS_DENIED`, `RATE_LIMITED`, `CONFLICT`. No exponer si email existe antes de presentar secreto válido; tenant admin puede ver solo recursos scoped permitidos.
