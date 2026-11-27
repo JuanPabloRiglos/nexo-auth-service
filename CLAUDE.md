@@ -7,8 +7,12 @@ repo son la verdad técnica.
 ## Estado del repo
 
 - Esqueleto de AUT-1: arranca, tiene `/livez` y `/readyz`, config validada, migraciones
-  listas y tests contra PostgreSQL real. **Sin reglas de negocio todavía** (OIDC, usuarios y
-  tenants arrancan en HU-01).
+  listas y tests contra PostgreSQL real. **Sin reglas de negocio todavía** (OIDC y login
+  arrancan en AUT-6).
+- Hay tablas de identidad y organización (AUT-5: usuarios, tenants, memberships, applications,
+  accesos, OAuth clients) y un seed de desarrollo: `pnpm db:seed` (variables `SEED_*` en
+  `.env.example`; solo dev/test contra una base local; el secreto del client sale una vez por
+  stdout). Sin `.env`, exportar las variables y correr `node src/cli/seed-dev.ts`.
 - **El pipeline del kit (`.claude/pipeline.json`, hooks) se arma después del MVP.** Hasta
   entonces no hay pre-commit que proteja `main`: los agentes no commitean y nunca trabajan
   sobre `main`; commitea Juan. Los issues viven en `docs/issues/`.

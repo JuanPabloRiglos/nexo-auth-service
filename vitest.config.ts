@@ -13,6 +13,9 @@ export default defineConfig({
           include: ['test/db/**/*.test.ts'],
           globalSetup: ['test/db/global-setup.ts'],
           fileParallelism: false,
+          // CREATE/DROP DATABASE sobre Postgres en Docker (Windows) puede tardar varios segundos.
+          testTimeout: 60_000,
+          hookTimeout: 60_000,
         },
       },
     ],

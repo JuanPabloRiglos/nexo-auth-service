@@ -18,6 +18,7 @@
     "proxy": "caddy run --adapter caddyfile --config ops/local-proxy/Caddyfile",
     "proxy:test": "node --test \"ops/local-proxy/test/*.test.ts\"",
     "proxy:smoke": "node ops/local-proxy/smoke.ts",
+    "db:seed": "node --env-file=.env src/cli/seed-dev.ts",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
     "db:migrate": "node --env-file=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js up --migrations-dir migrations --migration-file-language sql",
@@ -25,6 +26,7 @@
     "db:migrate:create": "node --env-file=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js create --migrations-dir migrations --migration-file-language sql"
   },
   "dependencies": {
+    "@node-rs/argon2": "2.2.2",
     "ajv": "8.20.0",
     "fastify": "5.12.8",
     "node-pg-migrate": "9.0.0",
