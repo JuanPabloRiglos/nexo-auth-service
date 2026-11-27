@@ -7,6 +7,7 @@ import { runSeed, SEED_LOCK_KEY } from '../../src/cli/seed-dev.ts';
 import { verifyPassword } from '../../src/identity/password.ts';
 import { clientSecret } from '../../src/oauth/client-secret.ts';
 import { createPool } from '../../src/shared/db.ts';
+import { BASE_ENV } from '../helpers/config.ts';
 import { createMigratedDb, type EphemeralDb } from './ephemeral.ts';
 
 const TENANT_ID = '0198a0b2-0000-7000-8000-000000000001';
@@ -34,6 +35,7 @@ describe('seed de desarrollo', () => {
   let admin: pg.Client;
 
   const seedEnv = (overrides: Record<string, string> = {}): Record<string, string> => ({
+    ...(BASE_ENV as Record<string, string>),
     NODE_ENV: 'test',
     DATABASE_URL: db.url,
     SEED_TENANT_ID: TENANT_ID,

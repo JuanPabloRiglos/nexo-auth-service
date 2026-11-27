@@ -37,14 +37,20 @@ await check('AUT-4-AC6 GET / da 200 con CSP del Portal (script-src con hash, fra
   assert.match(csp, /frame-ancestors 'none'/);
 });
 
-for (const path of ['/v1/no-existe', '/oidc/.well-known/openid-configuration']) {
-  await check(`AUT-4-AC7 ${path} llega a Auth (404 JSON de Fastify con X-Request-Id)`, async () => {
-    const res = await request(target, { path });
-    assert.equal(res.status, 404);
-    assert.match(String(res.headers['content-type']), /application\/json/);
-    assert.match(String(res.headers['x-request-id']), /^req_[0-9a-f]{32}$/);
-  });
-}
+await check('AUT-4-AC7 /v1/no-existe llega a Auth (404 JSON de Fastify con X-Request-Id)', async () => {
+  const res = await request(target, { path: '/v1/no-existe' });
+  assert.equal(res.status, 404);
+  assert.match(String(res.headers['content-type']), /application\/json/);
+  assert.match(String(res.headers['x-request-id']), /^req_[0-9a-f]{32}$/);
+});
+
+// AUT-6-AC7: desde AUT-6 el provider responde el discovery (antes era un 404 de Fastify).
+await check('AUT-6-AC7 /oidc/.well-known/openid-configuration da 200 con issuer https://auth.localhost/oidc', async () => {
+  const res = await request(target, { path: '/oidc/.well-known/openid-configuration' });
+  assert.equal(res.status, 200);
+  assert.equal((JSON.parse(res.body) as { issuer?: string }).issuer, 'https://auth.localhost/oidc');
+  assert.match(String(res.headers['x-request-id']), /^req_[0-9a-f]{32}$/);
+});
 
 const form = (origin: string) =>
   request(target, {

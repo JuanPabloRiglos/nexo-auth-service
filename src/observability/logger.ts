@@ -76,3 +76,15 @@ export const describeError = (err: unknown): { name: string; message: string; er
   const code = (err as { code?: unknown }).code;
   return { name: err.name, message: err.message, ...(typeof code === 'string' ? { errorCode: code } : {}) };
 };
+
+// Para errores que pasan por requests (handler global, `server_error` del provider): un error de
+// pg puede traer valores de entrada en el `message` (p. ej. 22P02 cita el valor inválido), así
+// que de esos solo salen `name` y el SQLSTATE (`pgCode`). El resto conserva el `message`.
+export const describeRequestError = (
+  err: unknown,
+): { name: string; message?: string; errorCode?: string; pgCode?: string } => {
+  const base = describeError(err);
+  const isPg = err instanceof Error && 'severity' in err && typeof (err as { code?: unknown }).code === 'string';
+  if (!isPg) return base;
+  return { name: base.name, ...(base.errorCode ? { pgCode: base.errorCode } : {}) };
+};

@@ -71,6 +71,8 @@ const seedInTransaction = async (
     );
     applicationId = found.rows[0]?.id as string;
   }
+  // T3: audiencia de los access tokens de este client (no es secreto) para BRU-25.
+  summary.resource = `urn:nexo:app:${applicationId}`;
 
   // OAuth client (clave: client_id global). Debe ser de la application del seed.
   const secret = clientSecret.generate();

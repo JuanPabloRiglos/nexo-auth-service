@@ -7,8 +7,8 @@ repo son la verdad técnica.
 ## Estado del repo
 
 - Esqueleto de AUT-1: arranca, tiene `/livez` y `/readyz`, config validada, migraciones
-  listas y tests contra PostgreSQL real. **Sin reglas de negocio todavía** (OIDC y login
-  arrancan en AUT-6).
+  listas y tests contra PostgreSQL real. Desde AUT-6 hay provider OIDC en `/oidc` y login por el Portal (`src/oidc/`, único
+  módulo que importa `oidc-provider`). Config nueva obligatoria: `OIDC_ISSUER`, `OIDC_JWKS`, `OIDC_COOKIE_KEYS` (`pnpm keys:dev`). `HOST` solo loopback hasta AUT-8.
 - Hay tablas de identidad y organización (AUT-5: usuarios, tenants, memberships, applications,
   accesos, OAuth clients) y un seed de desarrollo: `pnpm db:seed` (variables `SEED_*` en
   `.env.example`; solo dev/test contra una base local; el secreto del client sale una vez por

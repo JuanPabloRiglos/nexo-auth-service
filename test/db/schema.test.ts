@@ -162,8 +162,8 @@ describe('schema de identidad y organización', () => {
     );
   });
 
-  it('AUT-5-AC4: db:migrate:down x3 deja la base sin las tablas', async () => {
-    await db.migrate('down', 3);
+  it('AUT-5-AC4: db:migrate:down de las 5 migraciones deja la base sin las tablas', async () => {
+    await db.migrate('down', 5);
     const { rows } = await client.query<{ table_name: string }>(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name <> 'pgmigrations'",
     );

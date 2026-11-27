@@ -2,8 +2,10 @@ import { describe, it, expect, vi } from 'vitest';
 
 import { loadSeedConfig } from '../../src/cli/seed-config.ts';
 import { runSeed } from '../../src/cli/seed-dev.ts';
+import { BASE_ENV } from '../helpers/config.ts';
 
 const VALID: Record<string, string> = {
+  ...(BASE_ENV as Record<string, string>),
   NODE_ENV: 'development',
   DATABASE_URL: 'postgres://u:p@127.0.0.1:5437/db',
   SEED_TENANT_ID: '0198a0b2-0000-7000-8000-000000000001',

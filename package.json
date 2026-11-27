@@ -18,7 +18,8 @@
     "proxy": "caddy run --adapter caddyfile --config ops/local-proxy/Caddyfile",
     "proxy:test": "node --test \"ops/local-proxy/test/*.test.ts\"",
     "proxy:smoke": "node ops/local-proxy/smoke.ts",
-    "db:seed": "node --env-file=.env src/cli/seed-dev.ts",
+    "keys:dev": "node src/cli/dev-keys.ts",
+    "db:seed":"node --env-file=.env src/cli/seed-dev.ts",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
     "db:migrate": "node --env-file=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js up --migrations-dir migrations --migration-file-language sql",
@@ -26,16 +27,20 @@
     "db:migrate:create": "node --env-file=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js create --migrations-dir migrations --migration-file-language sql"
   },
   "dependencies": {
+    "@fastify/middie": "9.4.0",
     "@node-rs/argon2": "2.2.2",
     "ajv": "8.20.0",
     "fastify": "5.12.8",
     "node-pg-migrate": "9.0.0",
+    "oidc-provider": "9.15.1",
     "pg": "8.23.1",
     "typebox": "1.4.7"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",
     "@types/pg": "^8.23.1",
+    "jose": "6.2.18",
+    "openid-client": "6.9.1",
     "oxlint": "^1.95.0",
     "oxlint-tsgolint": "^7.0.2009",
     "typescript": "^7.0.2",

@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process';
 import net from 'node:net';
 import { describe, it, expect, vi } from 'vitest';
 
+import { BASE_ENV } from '../helpers/config.ts';
+
 const run = (env: Record<string, string>) =>
   new Promise<{ code: number | null; stderr: string; stdout: string }>((resolve, reject) => {
     // Entorno mínimo: no hereda DATABASE_URL de la shell.
@@ -43,6 +45,7 @@ describe('arranque con el puerto ocupado', () => {
     const { port } = blocker.address() as net.AddressInfo;
     try {
       const { code, stdout } = await run({
+        ...(BASE_ENV as Record<string, string>),
         NODE_ENV: 'development',
         DATABASE_URL: 'postgres://u:p@127.0.0.1:1/x',
         PORT: String(port),

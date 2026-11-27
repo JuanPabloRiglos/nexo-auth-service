@@ -1,11 +1,16 @@
 import Fastify from 'fastify';
+import middie from '@fastify/middie';
 
+import { createAuthenticator } from './identity/authenticate.ts';
+import { createOidc, type OidcTestHooks } from './oidc/index.ts';
 import {
   buildLoggerOptions,
+  describeRequestError,
   RedactingLogController,
   type LogStream,
 } from './observability/logger.ts';
 import { createLifecycle, registerHealthRoutes, type Lifecycle } from './observability/health.ts';
+import { registerPortalRoutes, sendError } from './portal/routes.ts';
 import type { AuthConfig } from './shared/config.ts';
 import { createPool, describeDbError, type Db } from './shared/db.ts';
 import { generateRequestId } from './shared/request-id.ts';
@@ -16,6 +21,8 @@ export type AppDeps = {
   logStream?: LogStream;
   // Inyectable para tests; por defecto un Pool nuevo creado desde la config.
   db?: Db;
+  // Solo tests: hooks del adapter/provider (Q6, Q9) y placeholder del secreto de los clients.
+  oidc?: { hooks?: OidcTestHooks; clientSecretPlaceholder?: string };
 };
 
 declare module 'fastify' {
@@ -34,6 +41,8 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
     genReqId: generateRequestId,
     requestIdHeader: false,
     bodyLimit: BODY_LIMIT_BYTES,
+    // T10: solo el proxy local (loopback) puede poner X-Forwarded-*.
+    trustProxy: ['127.0.0.1', '::1'],
   });
 
   // `connect` no corre al crear el Pool (es lazy): con la DB caída el proceso arranca y
@@ -45,14 +54,75 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
     await db.end();
   });
 
+  // T11: los `onRequest` globales van ANTES de registrar middie (corren en orden de registro).
+  app.addHook('onRequest', async (request, reply) => {
+    // Los logs del provider (Q13c) y las respuestas de /oidc/* llevan el request ID.
+    (request.raw as { reqId?: string }).reqId = request.id;
+    reply.raw.setHeader('x-request-id', request.id);
+  });
+  app.addHook('onRequest', async (request, reply) => {
+    // Body con Content-Length > 32 KiB hacia /oidc/*: 413 sin leerlo. Un body chunked lo corta
+    // la librería (56 KiB) y el proxy (32 KiB, AUT-4).
+    const path = request.raw.url?.split('?', 1)[0] ?? '';
+    if (path === '/oidc' || path.startsWith('/oidc/')) {
+      const length = Number(request.headers['content-length'] ?? 0);
+      if (length > BODY_LIMIT_BYTES) {
+        return reply.code(413).send({
+          error: {
+            type: 'validation_error',
+            code: 'PAYLOAD_TOO_LARGE',
+            message: 'Payload too large',
+            requestId: request.id,
+          },
+        });
+      }
+    }
+    return undefined;
+  });
+
   // Todas las respuestas devuelven el id de correlación.
   app.addHook('onSend', async (request, reply) => {
     reply.header('x-request-id', request.id);
   });
 
+  // Errores propios con el envelope de mvp-contracts.md; nunca el valor inválido ni el stack.
+  app.setErrorHandler((err, request, reply) => {
+    if ((err as { validation?: unknown }).validation) {
+      return sendError(request, reply, 400, 'validation_error', 'VALIDATION_FAILED', 'Invalid request');
+    }
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status === 413) {
+      return sendError(request, reply, 413, 'validation_error', 'PAYLOAD_TOO_LARGE', 'Payload too large');
+    }
+    if (status !== undefined && status >= 400 && status < 500) {
+      return sendError(request, reply, status, 'validation_error', 'BAD_REQUEST', 'Bad request');
+    }
+    request.log.error({ err: describeRequestError(err) }, 'unhandled error');
+    return sendError(request, reply, 500, 'internal_error', 'INTERNAL_ERROR', 'Internal error');
+  });
+
   const lifecycle = createLifecycle();
   app.decorate('lifecycle', lifecycle);
   registerHealthRoutes(app, lifecycle, db);
+
+  const oidc = createOidc({
+    config,
+    db,
+    log: app.log,
+    ...(deps.oidc?.hooks ? { hooks: deps.oidc.hooks } : {}),
+    ...(deps.oidc?.clientSecretPlaceholder ? { clientSecretPlaceholder: deps.oidc.clientSecretPlaceholder } : {}),
+  });
+  registerPortalRoutes(app, {
+    db,
+    oidc,
+    authenticate: createAuthenticator(db),
+    issuerOrigin: new URL(config.oidc.issuer).origin,
+  });
+
+  // `app.use` existe cuando middie terminó de cargar (registro diferido de Fastify).
+  void app.register(middie).after(() => {
+    app.use('/oidc', oidc.callback());
+  });
 
   return app;
 };

@@ -68,3 +68,9 @@ Diseñar índices desde consultas de flujo: resolución de User por email normal
 ## Retención y migración
 
 Tokens expirados se limpian por job con ventana de seguridad; tokens consumidos de refresh se conservan hasta expiración de familia + skew para detectar reuse. Definir retención de datos personales con requisitos de privacidad antes de producción. Migraciones versionadas, pequeñas y expand-contract para cambios incompatibles. Prohibido depender de sincronización automática de ORM como fuente de verdad del schema. Diseñar plan de backup/restore y prueba de restore para un entorno productivo.
+
+
+## Actualización AUT-6
+
+- `oidc_payloads` (kind, id_hash SHA-256 bytea, payload jsonb sin jti, grant_id, uid, expires_at, consumed_at): adapter de la librería; resuelve `oauth_authorizations` y `authorization_codes` en S1 (no se crean esas tablas).
+- `sso_sessions` agrega `oidc_session_uid` y `revoke_reason` (expired, reauthenticated, logout, security_version); UNIQUE parcial por uid vigente.

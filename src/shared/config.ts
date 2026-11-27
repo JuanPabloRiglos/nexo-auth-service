@@ -15,6 +15,7 @@ export type AuthConfig = Readonly<{
   databaseUrl: string;
   dbPoolMax: number;
   dbStatementTimeoutMs: number;
+  oidc: Readonly<{ issuer: string; jwks: { keys: Record<string, unknown>[] }; cookieKeys: readonly string[] }>;
 }>;
 
 export type LoadConfigResult =
@@ -38,6 +39,9 @@ const EnvSchema = Type.Object({
   ),
   DB_POOL_MAX: Type.Optional(Type.String({ pattern: INT, default: '10' })),
   DB_STATEMENT_TIMEOUT_MS: Type.Optional(Type.String({ pattern: INT, default: '2000' })),
+  OIDC_ISSUER: Type.String({ minLength: 1 }),
+  OIDC_JWKS: Type.String({ minLength: 1 }),
+  OIDC_COOKIE_KEYS: Type.String({ minLength: 1 }),
 });
 
 // allErrors: es input del operador, conviene reportar todo de una. strict: un schema mal
@@ -70,6 +74,70 @@ const checkDatabaseUrl = (value: string, nodeEnv: string | undefined): string | 
     }
   }
   return undefined;
+};
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', '[::1]', 'localhost']);
+const BIND_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
+
+// T10: https siempre, salvo http a loopback fuera de producción; path /oidc, sin query ni fragment.
+const checkIssuer = (value: string, nodeEnv: string | undefined): string | undefined => {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return 'must be an absolute URL';
+  }
+  if (url.protocol === 'http:') {
+    if (nodeEnv === 'production') return 'must use https in production';
+    if (!LOOPBACK_HOSTS.has(url.hostname)) return 'must use https unless the host is loopback';
+  } else if (url.protocol !== 'https:') {
+    return 'must use https';
+  }
+  if (url.username !== '' || url.password !== '') return 'must not carry credentials';
+  if (url.search !== '' || url.hash !== '' || value.includes('?') || value.includes('#')) {
+    return 'must not have query or fragment';
+  }
+  if (url.pathname !== '/oidc') return 'path must be /oidc';
+  return undefined;
+};
+
+type ParsedJwks = { keys: Record<string, unknown>[] } | { error: string };
+
+// T9: 1-3 JWK privadas EC P-256 ES256 con kid único. Nunca devuelve ni cita el contenido.
+const parseJwks = (value: string): ParsedJwks => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return { error: 'must be valid JSON' };
+  }
+  const keys = (parsed as { keys?: unknown } | null)?.keys;
+  if (!Array.isArray(keys) || keys.length < 1 || keys.length > 3) {
+    return { error: 'must be a JWKS with 1 to 3 keys' };
+  }
+  const kids = new Set<string>();
+  for (const key of keys as unknown[]) {
+    const jwk = key as Record<string, unknown> | null;
+    if (jwk === null || typeof jwk !== 'object') return { error: 'keys must be objects' };
+    if (jwk.kty === 'oct') return { error: 'symmetric keys (oct) are not allowed' };
+    if (jwk.kty !== 'EC' || jwk.crv !== 'P-256' || jwk.alg !== 'ES256') {
+      return { error: 'keys must be EC P-256 with alg ES256' };
+    }
+    if (typeof jwk.kid !== 'string' || jwk.kid === '') return { error: 'every key needs a kid' };
+    if (kids.has(jwk.kid)) return { error: 'kid values must be unique' };
+    kids.add(jwk.kid);
+    if (typeof jwk.d !== 'string' || jwk.d === '') return { error: 'keys must be private (with d)' };
+  }
+  return { keys: keys as Record<string, unknown>[] };
+};
+
+const parseCookieKeys = (value: string): string[] | { error: string } => {
+  const keys = value.split(',').map((k) => k.trim());
+  if (keys.length < 1 || keys.length > 3) return { error: 'must hold 1 to 3 keys' };
+  if (!keys.every((k) => /^[A-Za-z0-9_-]{43,}$/.test(k))) {
+    return { error: 'each key must be at least 43 base64url characters' };
+  }
+  return keys;
 };
 
 export const loadConfig = (env: Env): LoadConfigResult => {
@@ -107,6 +175,29 @@ export const loadConfig = (env: Env): LoadConfigResult => {
     errors.push({ path: '/DB_STATEMENT_TIMEOUT_MS', reason: 'must be at least 1' });
   }
 
+  const host = input.HOST;
+  if (host !== undefined && host !== '' && !BIND_HOSTS.has(host)) {
+    // Koa con `proxy = true` confía en X-Forwarded-* de cualquier peer (T10): solo loopback hasta AUT-8.
+    errors.push({ path: '/HOST', reason: 'must be 127.0.0.1, ::1 or localhost (trusted proxy mode of the OIDC provider)' });
+  }
+
+  if (input.OIDC_ISSUER) {
+    const reason = checkIssuer(input.OIDC_ISSUER, input.NODE_ENV);
+    if (reason) errors.push({ path: '/OIDC_ISSUER', reason });
+  }
+  let jwks: { keys: Record<string, unknown>[] } = { keys: [] };
+  if (input.OIDC_JWKS) {
+    const parsed = parseJwks(input.OIDC_JWKS);
+    if ('error' in parsed) errors.push({ path: '/OIDC_JWKS', reason: parsed.error });
+    else jwks = parsed;
+  }
+  let cookieKeys: string[] = [];
+  if (input.OIDC_COOKIE_KEYS) {
+    const parsed = parseCookieKeys(input.OIDC_COOKIE_KEYS);
+    if ('error' in parsed) errors.push({ path: '/OIDC_COOKIE_KEYS', reason: parsed.error });
+    else cookieKeys = parsed;
+  }
+
   if (errors.length > 0) return { ok: false, errors };
 
   return {
@@ -119,6 +210,7 @@ export const loadConfig = (env: Env): LoadConfigResult => {
       databaseUrl: input.DATABASE_URL as string,
       dbPoolMax: poolMax,
       dbStatementTimeoutMs: statementTimeout,
+      oidc: Object.freeze({ issuer: input.OIDC_ISSUER as string, jwks, cookieKeys: Object.freeze(cookieKeys) }),
     }),
   };
 };
