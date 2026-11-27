@@ -1,0 +1,20 @@
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: nexo_auth
+      POSTGRES_PASSWORD: nexo_auth_local
+      POSTGRES_DB: nexo_auth
+    ports:
+      - "127.0.0.1:5437:5432"
+    volumes:
+      # PG 18 de la imagen oficial: el volumen va en /var/lib/postgresql (PGDATA = .../18/docker).
+      - nexo_auth_pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexo_auth -d nexo_auth"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  nexo_auth_pgdata:

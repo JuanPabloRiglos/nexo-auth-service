@@ -25,3 +25,20 @@ Los ADR [AUTH-001 a AUTH-008](docs/adr/) y el [modelo conceptual](docs/domain-mo
 El MVP no incluye registro público, passkeys, federación social, multi-factor, RBAC de negocio, catálogo global de productos, propagación realtime de revocación, ni una garantía de logout instantáneo de todos los tokens ya emitidos. La autorización de acceso central se limita al Tenant, Membership y ApplicationAccess; cada aplicación mantiene sus propios permisos funcionales.
 
 La especificación complementa los documentos del portfolio: [NEXO-MVP-001](../nexo-architecture/docs/specs/active/NEXO-MVP-001-portfolio.md), [baseline de ingeniería](../nexo-architecture/docs/engineering-baseline.md), [contrato de integración](../nexo-architecture/docs/integration-contract.md), [calidad y operación](../nexo-architecture/docs/quality-and-operations.md) y [roadmap](../nexo-architecture/docs/roadmap.md).
+
+## Cómo levantarlo
+
+Requisitos: Node 24 (`.node-version`), pnpm 12 y Docker.
+
+```sh
+pnpm install
+cp .env.example .env     # credencial local de compose, no secreta
+pnpm db:up               # Postgres 18 en 127.0.0.1:5437
+pnpm db:migrate          # sin migraciones todavía: corre sin error
+pnpm dev                 # http://127.0.0.1:3100
+curl -i http://127.0.0.1:3100/livez    # 200, no toca la DB
+curl -i http://127.0.0.1:3100/readyz   # 200 con DB, 503 sin DB
+```
+
+Verificación: `pnpm typecheck`, `pnpm lint` y `pnpm test` (necesita `pnpm db:up`; corre los
+projects `unit`, `integration` y `db`). Convenciones para agentes en [CLAUDE.md](CLAUDE.md).

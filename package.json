@@ -1,0 +1,39 @@
+{
+  "name": "nexo-auth-service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Servicio de identidad central de NEXO",
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "packageManager": "pnpm@12.11.2",
+  "scripts": {
+    "start": "node src/server.ts",
+    "dev": "node --env-file=.env --watch src/server.ts",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --type-aware",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "db:migrate": "node --env-file=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js up --migrations-dir migrations --migration-file-language sql",
+    "db:migrate:down": "node --env-file=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js down --migrations-dir migrations --migration-file-language sql",
+    "db:migrate:create": "node --env-file=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js create --migrations-dir migrations --migration-file-language sql"
+  },
+  "dependencies": {
+    "ajv": "8.20.0",
+    "fastify": "5.12.8",
+    "node-pg-migrate": "9.0.0",
+    "pg": "8.23.1",
+    "typebox": "1.4.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "@types/pg": "^8.23.1",
+    "oxlint": "^1.95.0",
+    "oxlint-tsgolint": "^7.0.2009",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  }
+}

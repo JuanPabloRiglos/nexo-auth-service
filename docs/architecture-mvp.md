@@ -6,7 +6,7 @@
 
 Node.js + TypeScript, Fastify y PostgreSQL en un proceso modular por features. Para el portfolio, esta forma conserva boundaries que se pueden probar y evolucionar sin pagar desde el inicio el costo operativo de varios servicios. Realtime es otro proceso y dueño de su persistencia; Auth no depende de él para autorizar requests del MVP.
 
-La secuencia de arranque propuesta es: cargar y validar configuración; crear pool de PostgreSQL; registrar plugins y decoradores; registrar hooks transversales; registrar módulos/rutas; iniciar listener. Si un recurso requerido no está disponible, el proceso falla al arrancar en vez de aceptar tráfico parcialmente funcional.
+La secuencia de arranque propuesta es: cargar y validar configuración; crear pool de PostgreSQL; registrar plugins y decoradores; registrar hooks transversales; registrar módulos/rutas; iniciar listener. Si la configuración es inválida o falta, el proceso falla al arrancar sin escuchar. Una dependencia caída (PostgreSQL) no impide arrancar: el proceso queda vivo (`/livez` 200) y `/readyz` responde 503 hasta que la dependencia responda, así no recibe tráfico parcialmente funcional.
 
 ## Módulos y dependencias
 

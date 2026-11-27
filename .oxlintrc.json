@@ -1,0 +1,8 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript"],
+  "rules": {
+    "typescript/no-floating-promises": "error"
+  },
+  "ignorePatterns": ["spikes/**", "node_modules/**"]
+}
