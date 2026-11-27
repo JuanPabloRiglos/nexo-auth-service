@@ -40,5 +40,7 @@ curl -i http://127.0.0.1:3100/livez    # 200, no toca la DB
 curl -i http://127.0.0.1:3100/readyz   # 200 con DB, 503 sin DB
 ```
 
+Para verlo junto al Portal como un solo sitio (`https://auth.localhost`) con HTTPS local: [ops/local-proxy/README.md](ops/local-proxy/README.md).
+
 Verificación: `pnpm typecheck`, `pnpm lint` y `pnpm test` (necesita `pnpm db:up`; corre los
 projects `unit`, `integration` y `db`). Convenciones para agentes en [CLAUDE.md](CLAUDE.md).

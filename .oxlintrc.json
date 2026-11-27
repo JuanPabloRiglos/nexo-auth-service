@@ -4,5 +4,11 @@
   "rules": {
     "typescript/no-floating-promises": "error"
   },
+  "overrides": [
+    {
+      "files": ["ops/**/*.test.ts"],
+      "rules": { "typescript/no-floating-promises": "off" }
+    }
+  ],
   "ignorePatterns": ["spikes/**", "node_modules/**"]
 }

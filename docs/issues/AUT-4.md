@@ -34,8 +34,7 @@ OTRO sitio, igual que en un despliegue real, para que cookies host-only, `Secure
 
 - `ops/local-proxy/` en el repo dueño (D1; recomendado `nexo-auth-service`): `Caddyfile`, `README.md` (guía corta), test del proxy y smoke.
 - `nexo-auth-portal/astro.config.mjs`: `security.allowedDomains` para el origen local.
-- `nexo-architecture`: ADR `ARCH-003` (topología local y dueño del proxy; número libre en `main` y `chore/criterio-4-rt7`) y la corrección de
-  `docs/architecture.md` (diagrama, líneas 67-68).
+- ~~`nexo-architecture`: ADR `ARCH-003` y corrección de `architecture.md`~~: fuera de alcance (D1 y D4 de abajo).
 - Scripts en el `package.json` del repo dueño: `proxy`, `proxy:test` y `proxy:smoke` (fuera de `pnpm test`: requieren el binario de Caddy).
 
 ## Fuera de alcance
@@ -71,7 +70,7 @@ OTRO sitio, igual que en un despliegue real, para que cookies host-only, `Secure
    `typecheck`, `lint` y `e2e` siguen en verde (el request directo a `localhost:4322` no cambia).
 4. Guía `ops/local-proxy/README.md`: confianza en la CA, orden de arranque, cómo pararlo y cómo desinstalar la CA (ver abajo).
 5. Smoke contra el stack real (`ops/local-proxy/smoke.ts`, `pnpm proxy:smoke`): AC6-AC8.
-6. `nexo-architecture`: `ARCH-003` (PROPUESTO) y corrección de `architecture.md` (AC9), en la rama que decida Juan (D4).
+6. (Fuera de alcance, D1/D4) `nexo-architecture`: `ARCH-003` (PROPUESTO) y corrección de `architecture.md` (AC9), en la rama que decida Juan (D4).
 7. `docs/CHANGELOG.md` de los repos tocados y sección "Cómo levantarlo" del README de Auth con link a la guía.
 
 **Confianza en la CA (una vez, sin admin):** después del primer `pnpm proxy`, `certutil -user -addstore Root "%AppData%\Caddy\pki\authorities\local\root.crt"`
@@ -93,7 +92,7 @@ confianza sigue aunque el proxy esté apagado. Para quitarla: `certutil -dump ro
 | AUT-4-AC6 | Con el stack arriba, `GET /` da 200 con una CSP que contiene `script-src` con `'sha256-` y `frame-ancestors 'none'`. | `pnpm proxy:smoke` |
 | AUT-4-AC7 | `/v1/no-existe` y `/oidc/.well-known/openid-configuration` dan el 404 JSON de Fastify con `X-Request-Id: req_…` (prueba que llegan a Auth). Cuando HU-02 monte OIDC, esa tarjeta cambia el assert a 200 con `issuer` = `https://auth.localhost/oidc`. | `pnpm proxy:smoke` |
 | AUT-4-AC8 | Un `POST /` de formulario con `Origin: https://auth.localhost` NO da 403; con `Origin: http://localhost:5173` da 403 (`checkOrigin` + T9). | `pnpm proxy:smoke` |
-| AUT-4-AC9 | `architecture.md` ya no dice que Realtime valida contra Auth ni que Auth le notifica revocaciones. | ver el bloque de abajo |
+| AUT-4-AC9 | (FUERA DE ALCANCE, D4: resuelto en `83af36c` de nexo-architecture) `architecture.md` ya no dice que Realtime valida contra Auth ni que Auth le notifica revocaciones. | ver el bloque de abajo |
 
 Cada criterio puede fallar: AC2 falla sin `request_header -…` o con `trusted_proxies`; AC3 falla si solo está `max_size` o si el límite queda en
 `/oidc/*`; AC4 falla con `header` sin `?`; AC5 falla sin `default_bind`; AC8 falla sin `allowedDomains`.
@@ -118,18 +117,19 @@ recibe revocaciones; el backend de cada app valida con Auth y pide el ticket con
 - **CA local de Caddy:** certificado público en `%AppData%\Caddy\pki\authorities\local\root.crt`, confiado en el store del usuario. La clave
   privada `root.key` vive al lado: no se copia ni se sube.
 
-## Decisiones para Juan
+## Decisiones de Juan (2026-11-27)
 
-- **D1. ¿Dónde vive el proxy?** (a) `nexo-auth-service/ops/local-proxy/`; (b) `nexo-architecture`; (c) repo aparte `nexo-dev-env`.
-  **Recomendación: (a).** El origen compartido es un contrato de Auth (AUTH-009 §4: el Portal es la UI del issuer) y el test usa el tooling que ya
-  existe. (b) es un repo de documentos sin `package.json` ni tests; (c) suma un repo que hoy tendría un solo archivo. Reversible: mudarlo a (c)
-  cuando Realtime o una segunda app necesiten el proxy es mover una carpeta. Queda escrito en `ARCH-003`.
-- **D2. ¿HTTPS en local?** (a) Sí, con la CA interna de Caddy; (b) HTTP plano en `auth.localhost`.
-  **Recomendación: (a).** Con (b) el provider no emite `Secure` y los bugs de cookies aparecen recién en deploy. Costo real: un `certutil -user`
-  con diálogo de confirmación (sin admin) y aceptar una CA local confiada cuya `root.key` está en texto plano en `%AppData%` (ya existe desde
-  octubre); la confianza sigue con el proxy apagado y se quita con `certutil -user -delstore`. Que el BFF de Node confíe en la CA es costo de BRU-25.
-- **D3. ¿Origen local de Brújula?** (a) `http://localhost:5173` directo, sin tocar Brújula; (b) `https://brujula.localhost` por el proxy.
-  **Recomendación: (a) ahora.** Ya es otro sitio. (b) obliga a relajar `noProxy`/`hostGuard` de Brújula, que son sus defensas anti DNS rebinding:
-  ese cambio se decide en BRU-25 con su propio test. Trade-off: Brújula queda en HTTP en local.
-- **D4. ¿En qué rama se toca `nexo-architecture`?** Hoy está en `chore/criterio-4-rt7` con trabajo de Realtime ajeno a esto.
-  **Recomendación:** una rama propia para S0 (p. ej. `chore/S0-topologia-local`) creada por Juan; no mezclarlo con RT7.
+- **D1 (cerrada): el proxy vive en `nexo-auth-service/ops/local-proxy/`.** El origen compartido es un contrato de Auth (AUTH-009 §4) y ahí está el
+  tooling de tests. `ARCH-003` no hace falta: la decisión queda en el README de esa carpeta y acá. Reversible: mudarlo a un repo propio es mover una carpeta.
+- **D2 (cerrada): HTTPS local con la CA interna de Caddy.** Costo: un `certutil -user` con diálogo (sin admin) que corre Juan; la guía deja el comando
+  exacto y el que la quita. Los tests usan el `root.crt` como `ca`, no dependen de que la CA esté confiada en el sistema. Que el BFF de Node confíe en la CA es de BRU-25.
+- **D3 (cerrada): Brújula queda en `http://localhost:5173`, fuera del proxy.** Pasarla por el proxy obligaría a relajar `noProxy`/`hostGuard`: se decide en BRU-25.
+- **D4 (resuelta aparte): la corrección de `nexo-architecture/docs/architecture.md` (AC9) ya está en `main` de ese repo (commit `83af36c`).** AC9 y el
+  paso 6 salen del alcance de esta tarjeta; no se toca `nexo-architecture`.
+
+## Cierre de la implementación
+
+AC1-AC5 con `pnpm proxy:test` (13 casos) y AC6-AC8 con `pnpm proxy:smoke`, verificados 2026-11-27. Desvíos respecto del texto de arriba:
+sin `ARCH-003` ni cambios en `nexo-architecture` (D1, D4); el límite por `Content-Length` usa `matches("^[0-9]+$") && int(...) > 32768` para que un request sin
+esa cabecera no rompa el matcher; las variables de puerto se llaman `PROXY_HTTPS_PORT`/`PROXY_HTTP_PORT` (no `HTTPS_PORT`) para no chocar con otras del entorno;
+`.oxlintrc.json` apaga `no-floating-promises` solo para `ops/**/*.test.ts` (`describe`/`it` de `node:test` devuelven promesas).
