@@ -45,7 +45,8 @@ AUT-6 no puede emitir un token que no debería: el chequeo de acceso y el hash d
   si un user sin acceso conserva la sesión global (FR-05 lo permite) y la respuesta de denegación para el Portal (AUP-4).
 - **AUT-8:** rate limit global por IP en `onRequest` y por email normalizado en `preHandler` (`architecture-mvp.md`: 30/IP y 5/email cada 15 min),
   límite de concurrencia de hashes (4 + cola 16, 429), medición de timing entre los tres casos y la auditoría de logs/envelope de AC7/AC14/AC15.
-  **Hasta que AUT-8 cierre, el login es solo local**: no se expone fuera de loopback.
+  **Hasta que AUT-13 cierre, el login es solo local**: no se expone fuera de loopback. (AUT-8 implementó los límites, el timing y la auditoría;
+  la exposición, `TRUSTED_PROXIES` y el proxy confiable pasaron a AUT-13.)
 
 ## Decisiones técnicas (tomadas)
 
@@ -98,10 +99,10 @@ AUT-6 no puede emitir un token que no debería: el chequeo de acceso y el hash d
   producción (los tests usan `http://127.0.0.1:<puerto>/oidc`); path `/oidc`, sin query ni fragment. Fastify `trustProxy: ['127.0.0.1','::1']`
   y `provider.proxy = true` (el proxy pone `X-Forwarded-Proto` y las cookies salen `Secure`). Koa con `proxy = true` confía en `X-Forwarded-*`
   de **cualquier** peer (`koa/lib/request.js`), así que "solo loopback" es validación de config: `loadConfig` rechaza un `HOST` que no sea
-  `127.0.0.1`, `::1` o `localhost`. AUT-8 levanta esa restricción cuando diseñe el proxy confiable.
+  `127.0.0.1`, `::1` o `localhost`. AUT-13 levanta esa restricción cuando diseñe el proxy confiable (AUT-8 no lo hizo: nota de AUT-8, D4).
 - **T11. Orden HTTP.** `onRequest` registrados antes de `middie`: request ID (también `reply.raw.setHeader('x-request-id')` y `raw.reqId` para
   los logs del provider, Q13c) y 413 en `/oidc/*` si `Content-Length` > 32768. Un body chunked lo corta la librería a 56 KiB
-  (`shared/selective_body.js`) y el proxy a 32 KiB (AUT-4). `app.use('/oidc', provider.callback())`. AUT-8 suma ahí su límite.
+  (`shared/selective_body.js`) y el proxy a 32 KiB (AUT-4). `app.use('/oidc', provider.callback())`. AUT-8 suma ahí su límite (hecho: freno grueso por IP, tercer `onRequest`).
 - **T12. Cookies.** Sesión: `cookies.names.session = '__Host-nexo_session'` (host-only, path `/`, `Secure` detrás del proxy, `HttpOnly`,
   `SameSite=Lax`, persistente hasta el absoluto); el prefijo impide que otro subdominio la pise (pendiente de AUT-4). `_interaction`:
   `cookies.short.path = '/v1/portal'` (Q14 salida A; no admite `__Host-`). `cookies.keys` de T9.
@@ -182,8 +183,8 @@ pnpm --dir "C:/Users/Juan Pablo/Desktop/dev/personal/NEXO/nexo-auth-service" pro
 - **AUT-7:** reusar `authorizeClient` (no duplicar el chequeo) y cubrir la matriz de AC3/AC4 con barreras; decidir con FR-05 si el user sin
   acceso conserva la sesión central (hoy AUT-6 deniega sin crearla); definir la respuesta de denegación en SSO (hoy el `Check` vuelve a pedir login).
 - **AUT-8:** rate limits en `onRequest` (IP, también `/oidc/*`) y `preHandler` (email normalizado) antes de cualquier hash; límite de
-  concurrencia de Argon2; test de timing y de logs. Hasta cerrar, nada fuera de loopback (lo fuerza `loadConfig`); levantar esa validación
-  solo con un proxy confiable diseñado (Koa `proxy`). No cambiar el cuerpo único de 401.
+  concurrencia de Argon2; test de timing y de logs. Hasta AUT-13, nada fuera de loopback (lo fuerza `loadConfig`); levantar esa validación
+  solo con un proxy confiable diseñado (Koa `proxy`). No cambiar el cuerpo único de 401. (Hecho en AUT-8, salvo la parte de exposición, que es de AUT-13.)
   Además: hoy cualquier proceso en loopback puede falsear `X-Forwarded-Host` (cambia los endpoints que anuncia el discovery) y
   `X-Forwarded-For` (cambia la IP del log y la que usaría el rate limit). Con `trustProxy` de loopback y `provider.proxy = true` el
   proxy confiable tiene que pisar esas cabeceras (el Caddyfile de AUT-4 ya lo hace) y el rate limit no puede fiarse de ellas sin ese proxy.

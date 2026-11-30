@@ -38,6 +38,8 @@ describe('seed de desarrollo', () => {
     ...(BASE_ENV as Record<string, string>),
     NODE_ENV: 'test',
     DATABASE_URL: db.url,
+    // Docker sobre Windows a veces tarda más que los 2 s de producción (query_timeout = +500 ms).
+    DB_STATEMENT_TIMEOUT_MS: '10000',
     SEED_TENANT_ID: TENANT_ID,
     SEED_TENANT_NAME: 'Empresa de prueba',
     SEED_APP_SLUG: 'brujula',

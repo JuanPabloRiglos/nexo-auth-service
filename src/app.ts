@@ -2,6 +2,9 @@ import Fastify from 'fastify';
 import middie from '@fastify/middie';
 
 import { createAuthenticator } from './identity/authenticate.ts';
+import { createHashLimiter } from './identity/hash-limiter.ts';
+import { ipKey } from './security/client-ip.ts';
+import { createFloodLimiter } from './security/flood-limit.ts';
 import { createOidc, type OidcTestHooks } from './oidc/index.ts';
 import {
   buildLoggerOptions,
@@ -10,7 +13,7 @@ import {
   type LogStream,
 } from './observability/logger.ts';
 import { createLifecycle, registerHealthRoutes, type Lifecycle } from './observability/health.ts';
-import { registerPortalRoutes, sendError } from './portal/routes.ts';
+import { registerPortalRoutes, sendError, sendRateLimited } from './portal/routes.ts';
 import type { AuthConfig } from './shared/config.ts';
 import { createPool, describeDbError, type Db } from './shared/db.ts';
 import { generateRequestId } from './shared/request-id.ts';
@@ -59,6 +62,16 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
     // Los logs del provider (Q13c) y las respuestas de /oidc/* llevan el request ID.
     (request.raw as { reqId?: string }).reqId = request.id;
     reply.raw.setHeader('x-request-id', request.id);
+  });
+  // D5 de AUT-8: freno grueso por IP en todas las rutas salvo /livez y /readyz (incluye /oidc/*).
+  const floodLimit = createFloodLimiter(config.requestLimitPerMin);
+  app.addHook('onRequest', async (request, reply) => {
+    const path = request.raw.url?.split('?', 1)[0] ?? '';
+    if (path === '/livez' || path === '/readyz') return undefined;
+    const decision = floodLimit(ipKey(request.ip));
+    if (decision.allowed) return undefined;
+    request.log.warn({ scope: 'flood' }, 'login.throttled');
+    return sendRateLimited(request, reply, decision.retryAfterS);
   });
   app.addHook('onRequest', async (request, reply) => {
     // Body con Content-Length > 32 KiB hacia /oidc/*: 413 sin leerlo. Un body chunked lo corta
@@ -115,8 +128,9 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
   registerPortalRoutes(app, {
     db,
     oidc,
-    authenticate: createAuthenticator(db),
+    authenticate: createAuthenticator(db, createHashLimiter(config.hash)),
     issuerOrigin: new URL(config.oidc.issuer).origin,
+    login: config.login,
   });
 
   // `app.use` existe cuando middie terminó de cargar (registro diferido de Fastify).

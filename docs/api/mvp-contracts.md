@@ -115,6 +115,10 @@ Mutaciones desde browser usan CSRF y validación Origin según perfil. Logout lo
 | Session status | 200 autenticada, 401 sin sesión |
 | Invalid credentials / no autorizado / scoped resource | 401 / 403 o 404 según si revelar el recurso es seguro |
 | Invalid/expired/replayed invitation/recovery token | 400 genérico tras token presentation; 409 cuando identidad/contexto autenticado está establecido |
-| Throttled | 429 + `Retry-After`, sin revelar email |
+| Throttled | 429 + `Retry-After` (segundos enteros >= 1), sin revelar email |
+
+Cuerpo exacto del 429 (AUT-8; igual para IP, email, cuenta existente o no, cola de hashes llena y freno grueso por IP; con `Cache-Control: no-store`):
+`{"error":{"type":"rate_limit","code":"RATE_LIMITED","message":"Too many attempts","requestId":"req_..."}}`. `Retry-After`: login por email
+hasta `W/L` (180 s por defecto), por IP hasta 30 s, cola de hashes 5 s, freno grueso hasta 60 s. El 429 no se audita.
 
 Ejemplos de códigos estables propios: `INVALID_REQUEST`, `INVALID_CREDENTIALS`, `INVITATION_INVALID`, `INVITATION_CONTEXT_CHANGED`, `TOKEN_EXPIRED`, `ACCESS_DENIED`, `RATE_LIMITED`, `CONFLICT`. No exponer si email existe antes de presentar secreto válido; tenant admin puede ver solo recursos scoped permitidos.

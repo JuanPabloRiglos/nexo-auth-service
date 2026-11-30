@@ -92,7 +92,7 @@ describe('schema de oidc_payloads y sso_sessions (T4, T5)', () => {
   });
 
   it('AUT-6-AC6: db:migrate:down de las dos migraciones nuevas deja la base sin esas tablas', async () => {
-    await ephemeral.migrate('down', 2);
+    await ephemeral.migrate('down', 4); // primero las 2 de AUT-8 (login_throttle, audit_events), luego las 2 de AUT-6
     const { rows } = await db.query("SELECT to_regclass('oidc_payloads') AS a, to_regclass('sso_sessions') AS b");
     expect(rows[0]).toEqual({ a: null, b: null });
   });

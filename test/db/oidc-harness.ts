@@ -5,7 +5,7 @@ import pg from 'pg';
 import { buildApp } from '../../src/app.ts';
 import { generateDevKeys } from '../../src/cli/dev-keys.ts';
 import { runSeed } from '../../src/cli/seed-dev.ts';
-import { loadConfig } from '../../src/shared/config.ts';
+import { loadConfig, type AuthConfig } from '../../src/shared/config.ts';
 import { createPool } from '../../src/shared/db.ts';
 import type { OidcTestHooks } from '../../src/oidc/index.ts';
 import { captureLogs } from '../helpers/logs.ts';
@@ -37,12 +37,16 @@ export type Stack = {
   userId: string;
   logs: ReturnType<typeof captureLogs>;
   jwks: { keys: Record<string, unknown>[] };
+  config: AuthConfig;
+  env: Record<string, string>;
   close: () => Promise<void>;
 };
 
 export type StackOptions = {
   hooks?: OidcTestHooks;
   clientSecretPlaceholder?: string;
+  // Variables extra de la config (límites de AUT-8); por defecto rigen los defaults.
+  env?: Record<string, string>;
 };
 
 // Base efímera migrada + seed real + app en 127.0.0.1:<puerto libre>. Sin Portal real.
@@ -56,9 +60,12 @@ export const startStack = async (options: StackOptions = {}): Promise<Stack> => 
     HOST: '127.0.0.1',
     PORT: String(port),
     LOG_LEVEL: 'info',
+    // Docker sobre Windows a veces tarda más que los 2 s de producción (query_timeout = +500 ms).
+    DB_STATEMENT_TIMEOUT_MS: '10000',
     OIDC_ISSUER: `http://127.0.0.1:${port}/oidc`,
     OIDC_JWKS: keys.jwks,
     OIDC_COOKIE_KEYS: keys.cookieKeys,
+    ...(options.env ?? {}),
   };
   const result = loadConfig(env);
   if (!result.ok) throw new Error(`config de test inválida: ${JSON.stringify(result.errors)}`);
@@ -110,6 +117,8 @@ export const startStack = async (options: StackOptions = {}): Promise<Stack> => 
     userId: ids.rows[0]?.user_id as string,
     logs,
     jwks: JSON.parse(keys.jwks) as { keys: Record<string, unknown>[] },
+    config: result.config,
+    env,
     close: async () => {
       await app.close();
       await db.end();
@@ -298,3 +307,57 @@ export const tokenRequest = async (
 
 export const exchangeCode = (stack: Stack, code: string, verifier: string) =>
   tokenRequest(stack, { grant_type: 'authorization_code', code, redirect_uri: REDIRECT_URI, code_verifier: verifier });
+
+// ---- Helpers de AUT-8 ----
+
+// authorize -> 303 a /login/<uid>: devuelve el interactionId (queda la cookie `_interaction` en el browser).
+export const startInteraction = async (stack: Stack, browser: Browser): Promise<string> => {
+  const url = authorizeUrl(stack.issuer, { redirectUri: REDIRECT_URI, challenge: pkcePair().challenge, resource: null });
+  const first = await browser.follow(url);
+  const location = first.res?.headers.get('location');
+  if (!location) throw new Error('no hubo redirect a /login');
+  return new URL(location, url).pathname.split('/').pop() as string;
+};
+
+export type LoginResult = { status: number; headers: Headers; body: any };
+
+export const postLogin = async (
+  stack: Stack,
+  browser: Browser,
+  interactionId: string,
+  email: string,
+  password: string,
+  headers: Record<string, string> = {},
+): Promise<LoginResult> => {
+  const res = await browser.request(`${stack.baseUrl}/v1/portal/sessions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: new URL(stack.issuer).origin, ...headers },
+    body: JSON.stringify({ interactionId, email, password }),
+  });
+  return { status: res.status, headers: res.headers, body: await res.json() };
+};
+
+// Crea un user con email (y credencial si hay password). Hashea con Argon2 real.
+export const createUser = async (
+  stack: Stack,
+  options: { email: string; password?: string; status?: 'active' | 'suspended' },
+): Promise<string> => {
+  const { hashPassword } = await import('../../src/identity/password.ts');
+  const { rows } = await stack.db.query<{ id: string }>('INSERT INTO users (status) VALUES ($1) RETURNING id', [
+    options.status ?? 'active',
+  ]);
+  const id = rows[0]?.id as string;
+  await stack.db.query('INSERT INTO user_emails (user_id, email_normalized, is_primary) VALUES ($1, $2, true)', [
+    id,
+    options.email,
+  ]);
+  if (options.password !== undefined) {
+    await stack.db.query("INSERT INTO credentials (user_id, kind, secret_hash) VALUES ($1, 'password', $2)", [
+      id,
+      await hashPassword(options.password),
+    ]);
+  }
+  return id;
+};
+
+export const sha256 = (value: string): Buffer => createHash('sha256').update(value).digest();

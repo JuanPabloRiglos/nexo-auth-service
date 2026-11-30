@@ -16,6 +16,10 @@ export type AuthConfig = Readonly<{
   dbPoolMax: number;
   dbStatementTimeoutMs: number;
   oidc: Readonly<{ issuer: string; jwks: { keys: Record<string, unknown>[] }; cookieKeys: readonly string[] }>;
+  // AUT-8: límites del login (GCRA por email e IP), de los hashes Argon2 y del freno grueso.
+  login: Readonly<{ emailLimit: number; ipLimit: number; windowS: number }>;
+  hash: Readonly<{ concurrency: number; queue: number }>;
+  requestLimitPerMin: number;
 }>;
 
 export type LoadConfigResult =
@@ -39,6 +43,12 @@ const EnvSchema = Type.Object({
   ),
   DB_POOL_MAX: Type.Optional(Type.String({ pattern: INT, default: '10' })),
   DB_STATEMENT_TIMEOUT_MS: Type.Optional(Type.String({ pattern: INT, default: '2000' })),
+  LOGIN_EMAIL_LIMIT: Type.Optional(Type.String({ pattern: INT, default: '5' })),
+  LOGIN_IP_LIMIT: Type.Optional(Type.String({ pattern: INT, default: '30' })),
+  LOGIN_WINDOW_S: Type.Optional(Type.String({ pattern: INT, default: '900' })),
+  HASH_CONCURRENCY: Type.Optional(Type.String({ pattern: INT, default: '3' })),
+  HASH_QUEUE: Type.Optional(Type.String({ pattern: INT, default: '16' })),
+  REQUEST_LIMIT_PER_MIN: Type.Optional(Type.String({ pattern: INT, default: '300' })),
   OIDC_ISSUER: Type.String({ minLength: 1 }),
   OIDC_JWKS: Type.String({ minLength: 1 }),
   OIDC_COOKIE_KEYS: Type.String({ minLength: 1 }),
@@ -175,9 +185,24 @@ export const loadConfig = (env: Env): LoadConfigResult => {
     errors.push({ path: '/DB_STATEMENT_TIMEOUT_MS', reason: 'must be at least 1' });
   }
 
+  // AUT-8: enteros > 0. W <= 900 porque con L = 1 el Retry-After llega a T = W y el Portal topa
+  // la espera en 900 s. HASH_QUEUE puede ser 0 (sin cola).
+  const positive = (name: 'LOGIN_EMAIL_LIMIT' | 'LOGIN_IP_LIMIT' | 'LOGIN_WINDOW_S' | 'HASH_CONCURRENCY' | 'REQUEST_LIMIT_PER_MIN'): number => {
+    const value = Number(input[name]);
+    if (/^[0-9]+$/.test(input[name] ?? '') && value < 1) errors.push({ path: `/${name}`, reason: 'must be at least 1' });
+    return value;
+  };
+  const emailLimit = positive('LOGIN_EMAIL_LIMIT');
+  const ipLimit = positive('LOGIN_IP_LIMIT');
+  const windowS = positive('LOGIN_WINDOW_S');
+  const hashConcurrency = positive('HASH_CONCURRENCY');
+  const requestLimitPerMin = positive('REQUEST_LIMIT_PER_MIN');
+  if (windowS > 900) errors.push({ path: '/LOGIN_WINDOW_S', reason: 'must be at most 900' });
+  const hashQueue = Number(input.HASH_QUEUE);
+
   const host = input.HOST;
   if (host !== undefined && host !== '' && !BIND_HOSTS.has(host)) {
-    // Koa con `proxy = true` confía en X-Forwarded-* de cualquier peer (T10): solo loopback hasta AUT-8.
+    // Koa con `proxy = true` confía en X-Forwarded-* de cualquier peer (T10): solo loopback hasta AUT-13.
     errors.push({ path: '/HOST', reason: 'must be 127.0.0.1, ::1 or localhost (trusted proxy mode of the OIDC provider)' });
   }
 
@@ -211,6 +236,9 @@ export const loadConfig = (env: Env): LoadConfigResult => {
       dbPoolMax: poolMax,
       dbStatementTimeoutMs: statementTimeout,
       oidc: Object.freeze({ issuer: input.OIDC_ISSUER as string, jwks, cookieKeys: Object.freeze(cookieKeys) }),
+      login: Object.freeze({ emailLimit, ipLimit, windowS }),
+      hash: Object.freeze({ concurrency: hashConcurrency, queue: hashQueue }),
+      requestLimitPerMin,
     }),
   };
 };

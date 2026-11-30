@@ -8,7 +8,10 @@ repo son la verdad técnica.
 
 - Esqueleto de AUT-1: arranca, tiene `/livez` y `/readyz`, config validada, migraciones
   listas y tests contra PostgreSQL real. Desde AUT-6 hay provider OIDC en `/oidc` y login por el Portal (`src/oidc/`, único
-  módulo que importa `oidc-provider`). Config nueva obligatoria: `OIDC_ISSUER`, `OIDC_JWKS`, `OIDC_COOKIE_KEYS` (`pnpm keys:dev`). `HOST` solo loopback hasta AUT-8.
+  módulo que importa `oidc-provider`). Config nueva obligatoria: `OIDC_ISSUER`, `OIDC_JWKS`, `OIDC_COOKIE_KEYS` (`pnpm keys:dev`). `HOST` solo loopback hasta AUT-13.
+  Desde AUT-8 el login frena por email e IP (GCRA en la tabla `login_throttle`; 5 por email y 30 por IP cada 15 min, `LOGIN_*`), acota los hashes
+  Argon2 (`HASH_CONCURRENCY` 3 + cola `HASH_QUEUE` 16), tiene un freno grueso por IP en `onRequest` (`REQUEST_LIMIT_PER_MIN`, 300) y audita cada
+  intento en `audit_events` (append-only). Todo fallo del login es el mismo 401; los frenos, el mismo 429 `RATE_LIMITED` con `Retry-After`.
 - Hay tablas de identidad y organización (AUT-5: usuarios, tenants, memberships, applications,
   accesos, OAuth clients) y un seed de desarrollo: `pnpm db:seed` (variables `SEED_*` en
   `.env.example`; solo dev/test contra una base local; el secreto del client sale una vez por

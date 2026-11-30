@@ -92,6 +92,9 @@ describe('loadConfig', () => {
       dbPoolMax: 10,
       dbStatementTimeoutMs: 2000,
       oidc: { issuer: VALID.OIDC_ISSUER, jwks: JSON.parse(VALID.OIDC_JWKS as string), cookieKeys: [VALID.OIDC_COOKIE_KEYS] },
+      login: { emailLimit: 5, ipLimit: 30, windowS: 900 },
+      hash: { concurrency: 3, queue: 16 },
+      requestLimitPerMin: 300,
     });
     expect(Object.isFrozen(result.config)).toBe(true);
   });
@@ -113,5 +116,42 @@ describe('loadConfig', () => {
       dbPoolMax: 5,
       dbStatementTimeoutMs: 500,
     });
+  });
+});
+
+describe('loadConfig: límites de login y de hash (AUT-8)', () => {
+  it('AUT-8-AC1: defaults 5 / 30 / 900 s, hash 3 + cola 16 y 300 requests por minuto', () => {
+    const result = loadConfig(VALID);
+    if (!result.ok) throw new Error(JSON.stringify(result.errors));
+    expect(result.config.login).toEqual({ emailLimit: 5, ipLimit: 30, windowS: 900 });
+    expect(result.config.hash).toEqual({ concurrency: 3, queue: 16 });
+    expect(result.config.requestLimitPerMin).toBe(300);
+  });
+
+  it('AUT-8-AC1: valores explícitos pisan los defaults', () => {
+    const result = loadConfig({
+      ...VALID,
+      LOGIN_EMAIL_LIMIT: '2',
+      LOGIN_IP_LIMIT: '9',
+      LOGIN_WINDOW_S: '60',
+      HASH_CONCURRENCY: '2',
+      HASH_QUEUE: '0',
+      REQUEST_LIMIT_PER_MIN: '1000',
+    });
+    if (!result.ok) throw new Error(JSON.stringify(result.errors));
+    expect(result.config.login).toEqual({ emailLimit: 2, ipLimit: 9, windowS: 60 });
+    expect(result.config.hash).toEqual({ concurrency: 2, queue: 0 });
+    expect(result.config.requestLimitPerMin).toBe(1000);
+  });
+
+  it('AUT-8-AC1: 0, negativas y W > 900 se rechazan nombrando el campo y sin el valor', () => {
+    for (const name of ['LOGIN_EMAIL_LIMIT', 'LOGIN_IP_LIMIT', 'LOGIN_WINDOW_S', 'HASH_CONCURRENCY', 'REQUEST_LIMIT_PER_MIN']) {
+      expect(failed({ ...VALID, [name]: '0' }).map((e) => e.path), `${name}=0`).toContain(`/${name}`);
+      expect(failed({ ...VALID, [name]: '-7' }).map((e) => e.path), `${name}=-7`).toContain(`/${name}`);
+    }
+    const errors = failed({ ...VALID, LOGIN_WINDOW_S: '901' });
+    expect(errors.map((e) => e.path)).toContain('/LOGIN_WINDOW_S');
+    expect(JSON.stringify(errors)).not.toContain('901');
+    expect(failed({ ...VALID, HASH_QUEUE: '-1' }).map((e) => e.path)).toContain('/HASH_QUEUE');
   });
 });

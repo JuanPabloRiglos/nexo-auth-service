@@ -48,7 +48,7 @@ describe('AUT-6 login de punta a punta (lado servicio)', () => {
     vi.mocked(passwordModule.verifyPassword).mockClear();
     await stack.db.query('UPDATE users SET status = $1, security_version = 0', ['active']);
     await stack.db.query("UPDATE application_accesses SET status = 'active'");
-    await stack.db.query('TRUNCATE oidc_payloads, sso_sessions');
+    await stack.db.query('TRUNCATE oidc_payloads, sso_sessions, login_throttle, audit_events');
   });
 
   const freeze = () => {
