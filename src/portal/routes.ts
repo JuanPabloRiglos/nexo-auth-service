@@ -1,0 +1,188 @@
+import { createHash } from 'node:crypto';
+
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { Type } from 'typebox';
+
+import { authorizeClient, findApplicationSignupInfo } from '../access/authorize-client.ts';
+import { recordAuditEvent } from '../audit/audit-events.ts';
+import type { Authenticator } from '../identity/authenticate.ts';
+import { auditEmailHash, emailDigest } from '../identity/email.ts';
+import { HashCapacityError } from '../identity/hash-limiter.ts';
+import type { Oidc } from '../oidc/index.ts';
+import { auditIp, ipKey } from '../security/client-ip.ts';
+import { consume } from '../security/throttle.ts';
+import type { Db } from '../shared/db.ts';
+
+// Envelope de errores de mvp-contracts.md. Nunca incluye valores del request.
+type ErrorType =
+  | 'validation_error'
+  | 'authentication_error'
+  | 'authorization_error'
+  | 'internal_error'
+  | 'rate_limit';
+
+// D6: el 429 es siempre el mismo (IP, email, cuenta existente o no, cola de hashes llena y freno
+// grueso). `Retry-After` en segundos enteros >= 1: es lo que consume el Portal.
+export const sendRateLimited = (request: FastifyRequest, reply: FastifyReply, retryAfterS: number): FastifyReply =>
+  reply
+    .code(429)
+    .header('retry-after', String(Math.max(1, Math.ceil(retryAfterS))))
+    .header('cache-control', 'no-store')
+    .send({ error: { type: 'rate_limit', code: 'RATE_LIMITED', message: 'Too many attempts', requestId: request.id } });
+
+export const sendError = (
+  request: FastifyRequest,
+  reply: FastifyReply,
+  status: number,
+  type: ErrorType | 'not_found',
+  code: string,
+  message: string,
+  details?: readonly { field: string; code: string; attemptsLeft?: number }[],
+): FastifyReply =>
+  reply
+    .code(status)
+    .header('cache-control', 'no-store')
+    .send({ error: { type, code, message, requestId: request.id, ...(details ? { details } : {}) } });
+
+// Origin estricto antes de leer el body en las mutaciones del Portal.
+export const requirePortalOrigin = (issuerOrigin: string) =>
+  async (request: FastifyRequest, reply: FastifyReply) => {
+    if (request.headers.origin !== issuerOrigin) {
+      return sendError(request, reply, 403, 'authorization_error', 'ACCESS_DENIED', 'Access denied');
+    }
+    return undefined;
+  };
+
+export type PortalDeps = {
+  db: Db;
+  oidc: Oidc;
+  authenticate: Authenticator;
+  issuerOrigin: string;
+  login: { emailLimit: number; ipLimit: number; windowS: number };
+};
+
+// Espera sugerida cuando la cola de hashes está llena (D7).
+export const HASH_QUEUE_RETRY_AFTER_S = 5;
+
+const InteractionParams = Type.Object({ interactionId: Type.String({ minLength: 1, maxLength: 128 }) });
+
+// FR-04: email <= 254, password 1-128 code points (ajv cuenta code points).
+const SessionBody = Type.Object(
+  {
+    interactionId: Type.String({ minLength: 1, maxLength: 128 }),
+    email: Type.String({ minLength: 1, maxLength: 254 }),
+    password: Type.String({ minLength: 1, maxLength: 128 }),
+  },
+  { additionalProperties: false },
+);
+
+export const registerPortalRoutes = (app: FastifyInstance, deps: PortalDeps): void => {
+  const { db, oidc, authenticate, issuerOrigin, login } = deps;
+
+  // T13: la interacción se resuelve por la cookie `_interaction` (path /v1/portal) y el uid
+  // tiene que coincidir; todo lo demás es el mismo 404 genérico.
+  app.get('/v1/portal/interactions/:interactionId', { schema: { params: InteractionParams } }, async (request, reply) => {
+    const { interactionId } = request.params as { interactionId: string };
+    const interaction = await oidc.getInteraction(request.raw, reply.raw);
+    if (!interaction || interaction.uid !== interactionId) {
+      return sendError(request, reply, 404, 'not_found', 'NOT_FOUND', 'Not found');
+    }
+    const appInfo = await findApplicationSignupInfo(db, interaction.clientId);
+    if (appInfo === undefined) return sendError(request, reply, 404, 'not_found', 'NOT_FOUND', 'Not found');
+    const mode = interaction.prompt === 'create' ? 'signup' : 'login';
+    return reply.header('cache-control', 'no-store').send({
+      data: {
+        interactionId: interaction.uid,
+        clientName: appInfo.name,
+        mode,
+        signupAllowed: appInfo.selfSignup,
+      },
+    });
+  });
+
+  app.post(
+    '/v1/portal/sessions',
+    {
+      schema: { body: SessionBody },
+      onRequest: requirePortalOrigin(issuerOrigin),
+      // D3/D5: IP primero y después email, ANTES de cualquier hash y de buscar la interacción
+      // (un intento que luego da 404 también gastó sus tokens). Si la IP rechaza no se toca el
+      // email. Un error de la base propaga a 500: falla cerrado.
+      preHandler: async (request, reply) => {
+        const body = request.body as { email: string };
+        const now = new Date();
+        const ip = await consume(
+          db,
+          'login_ip',
+          createHash('sha256').update(ipKey(request.ip)).digest(),
+          login.ipLimit,
+          login.windowS,
+          now,
+        );
+        if (!ip.allowed) {
+          request.log.warn({ scope: 'login_ip' }, 'login.throttled');
+          return sendRateLimited(request, reply, ip.retryAfterS);
+        }
+        const email = await consume(db, 'login_email', emailDigest(body.email), login.emailLimit, login.windowS, now);
+        if (!email.allowed) {
+          request.log.warn({ scope: 'login_email' }, 'login.throttled');
+          return sendRateLimited(request, reply, email.retryAfterS);
+        }
+        return undefined;
+      },
+    },
+    async (request, reply) => {
+      const body = request.body as { interactionId: string; email: string; password: string };
+      const interaction = await oidc.getInteraction(request.raw, reply.raw);
+      if (!interaction || interaction.uid !== body.interactionId) {
+        return sendError(request, reply, 404, 'not_found', 'NOT_FOUND', 'Not found');
+      }
+
+      const audit = {
+        requestId: request.id,
+        ip: auditIp(request.ip),
+        emailHash: auditEmailHash(body.email),
+        clientId: interaction.clientId,
+      };
+
+      // Credencial inválida, email inexistente, user suspendido y sin credencial: mismo código,
+      // mismo mensaje. Cola de hashes llena: el mismo 429 (sin auditar; ya gastó sus tokens).
+      let result;
+      try {
+        result = await authenticate(body.email, body.password);
+      } catch (err) {
+        if (err instanceof HashCapacityError) {
+          request.log.warn({ scope: 'hash_queue' }, 'login.throttled');
+          return sendRateLimited(request, reply, HASH_QUEUE_RETRY_AFTER_S);
+        }
+        throw err;
+      }
+      if (!result.ok) {
+        await recordAuditEvent(db, {
+          action: 'auth.login.failed',
+          actorUserId: result.userId ?? null,
+          tenantId: null,
+          requestId: audit.requestId,
+          ip: audit.ip,
+          metadata: { emailHash: audit.emailHash, clientId: audit.clientId, reason: result.reason },
+        });
+        return sendError(request, reply, 401, 'authentication_error', 'INVALID_CREDENTIALS', 'Invalid credentials');
+      }
+
+      // Sin auditoría no hay login: si el insert falla es 500 y la interacción queda sin resultado.
+      const access = await authorizeClient(db, result.userId, interaction.clientId);
+      await recordAuditEvent(db, {
+        action: 'auth.login.succeeded',
+        actorUserId: result.userId,
+        tenantId: access?.tenantId ?? null,
+        requestId: audit.requestId,
+        ip: audit.ip,
+        metadata: { emailHash: audit.emailHash, clientId: audit.clientId, access: access ? 'granted' : 'denied' },
+      });
+      const continuation = access
+        ? await oidc.finishLogin(request.raw, reply.raw, result.userId)
+        : await oidc.denyInteraction(request.raw, reply.raw, 'access_denied');
+      return reply.header('cache-control', 'no-store').send({ data: { continuation } });
+    },
+  );
+};

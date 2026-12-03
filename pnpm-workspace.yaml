@@ -1,0 +1,12 @@
+# pnpm 12 rechaza versiones publicadas hace menos de `minimumReleaseAge`. oxlint-tsgolint
+# 7.0.2009 (y sus binarios por plataforma) son recientes y es la versión que pide AUT-1 (D3):
+# se excluyen solo ellas. Sacar este bloque cuando 7.0.2009 supere el minimumReleaseAge, o
+# al subir oxlint-tsgolint a una versión que ya lo cumpla.
+minimumReleaseAgeExclude:
+  - '@oxlint-tsgolint/darwin-arm64@7.0.2009'
+  - '@oxlint-tsgolint/darwin-x64@7.0.2009'
+  - '@oxlint-tsgolint/linux-arm64@7.0.2009'
+  - '@oxlint-tsgolint/linux-x64@7.0.2009'
+  - '@oxlint-tsgolint/win32-arm64@7.0.2009'
+  - '@oxlint-tsgolint/win32-x64@7.0.2009'
+  - oxlint-tsgolint@7.0.2009

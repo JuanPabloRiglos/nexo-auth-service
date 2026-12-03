@@ -1,0 +1,55 @@
+import { randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+import { runner } from 'node-pg-migrate';
+
+import { testDatabaseUrl, withDatabase } from './helpers.ts';
+
+// Directorio real de migraciones (no la fixture de AUT-1).
+export const MIGRATIONS_DIR = fileURLToPath(new URL('../../migrations', import.meta.url));
+
+export type EphemeralDb = {
+  url: string;
+  migrate: (direction: 'up' | 'down', count?: number) => Promise<void>;
+  drop: () => Promise<void>;
+};
+
+// Crea una base efímera (nombre aleatorio) y la migra hacia arriba con las migraciones reales.
+export const createMigratedDb = async (): Promise<EphemeralDb> => {
+  const name = `auth_test_${randomBytes(6).toString('hex')}`;
+  const url = withDatabase(testDatabaseUrl(), name);
+  const admin = new pg.Client({ connectionString: withDatabase(testDatabaseUrl(), 'postgres') });
+  await admin.connect();
+  await admin.query(`CREATE DATABASE ${name}`);
+  await admin.end();
+
+  const migrate: EphemeralDb['migrate'] = async (direction, count) => {
+    await runner({
+      databaseUrl: url,
+      dir: MIGRATIONS_DIR,
+      direction,
+      migrationsTable: 'pgmigrations',
+      count: count ?? (direction === 'down' ? 1 : Infinity),
+      log: () => undefined,
+    });
+  };
+  const drop = async (): Promise<void> => {
+    const cleanup = new pg.Client({ connectionString: withDatabase(testDatabaseUrl(), 'postgres') });
+    await cleanup.connect();
+    try {
+      await cleanup.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    } finally {
+      await cleanup.end();
+    }
+  };
+
+  // Si la migración falla ya existe la base: se borra acá, porque quien llama no recibe el handle.
+  try {
+    await migrate('up');
+  } catch (err) {
+    await drop().catch(() => undefined);
+    throw err;
+  }
+
+  return { url, migrate, drop };
+};

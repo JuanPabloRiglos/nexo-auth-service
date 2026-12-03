@@ -1,0 +1,156 @@
+import Fastify from 'fastify';
+import middie from '@fastify/middie';
+
+import { createAuthenticator } from './identity/authenticate.ts';
+import { createHashLimiter } from './identity/hash-limiter.ts';
+import type { Mailer } from './mail/mailer.ts';
+import { createSmtpMailer } from './mail/smtp-mailer.ts';
+import { ipKey } from './security/client-ip.ts';
+import { createFloodLimiter } from './security/flood-limit.ts';
+import { createOidc, type OidcTestHooks } from './oidc/index.ts';
+import {
+  buildLoggerOptions,
+  describeRequestError,
+  RedactingLogController,
+  type LogStream,
+} from './observability/logger.ts';
+import { createLifecycle, registerHealthRoutes, type Lifecycle } from './observability/health.ts';
+import { registerPortalRoutes, sendError, sendRateLimited } from './portal/routes.ts';
+import type { AuthConfig } from './shared/config.ts';
+import { registerSignupRoutes } from './signup/routes.ts';
+import { createSignupService } from './signup/service.ts';
+import { createPool, describeDbError, type Db } from './shared/db.ts';
+import { generateRequestId } from './shared/request-id.ts';
+
+const BODY_LIMIT_BYTES = 32768;
+
+export type AppDeps = {
+  logStream?: LogStream;
+  // Inyectable para tests; por defecto un Pool nuevo creado desde la config.
+  db?: Db;
+  // Inyectable para tests; por defecto el adaptador SMTP con la config.
+  mailer?: Mailer;
+  // Solo tests: hooks del adapter/provider (Q6, Q9) y placeholder del secreto de los clients.
+  oidc?: { hooks?: OidcTestHooks; clientSecretPlaceholder?: string };
+};
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    lifecycle: Lifecycle;
+    db: Db;
+    mailer: Mailer;
+  }
+}
+
+// Recibe la config ya validada por `loadConfig` y no la re-valida.
+export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
+  const app = Fastify({
+    logger: buildLoggerOptions(config, deps.logStream),
+    logController: new RedactingLogController(),
+    // El requestId lo genera siempre el servicio; nunca se toma del header del cliente.
+    genReqId: generateRequestId,
+    requestIdHeader: false,
+    bodyLimit: BODY_LIMIT_BYTES,
+    // T10: solo el proxy local (loopback) puede poner X-Forwarded-*.
+    trustProxy: ['127.0.0.1', '::1'],
+  });
+
+  // `connect` no corre al crear el Pool (es lazy): con la DB caída el proceso arranca y
+  // readyz da 503 (D1). Sin este handler, un error de un cliente idle tumbaría el proceso.
+  const db = deps.db ?? createPool(config);
+  db.on('error', (err) => app.log.warn({ dbError: describeDbError(err) }, 'idle pg client error'));
+  app.decorate('db', db);
+  app.addHook('onClose', async () => {
+    await db.end();
+  });
+
+  // T11: los `onRequest` globales van ANTES de registrar middie (corren en orden de registro).
+  app.addHook('onRequest', async (request, reply) => {
+    // Los logs del provider (Q13c) y las respuestas de /oidc/* llevan el request ID.
+    (request.raw as { reqId?: string }).reqId = request.id;
+    reply.raw.setHeader('x-request-id', request.id);
+  });
+  // D5 de AUT-8: freno grueso por IP en todas las rutas salvo /livez y /readyz (incluye /oidc/*).
+  const floodLimit = createFloodLimiter(config.requestLimitPerMin);
+  app.addHook('onRequest', async (request, reply) => {
+    const path = request.raw.url?.split('?', 1)[0] ?? '';
+    if (path === '/livez' || path === '/readyz') return undefined;
+    const decision = floodLimit(ipKey(request.ip));
+    if (decision.allowed) return undefined;
+    request.log.warn({ scope: 'flood' }, 'login.throttled');
+    return sendRateLimited(request, reply, decision.retryAfterS);
+  });
+  app.addHook('onRequest', async (request, reply) => {
+    // Body con Content-Length > 32 KiB hacia /oidc/*: 413 sin leerlo. Un body chunked lo corta
+    // la librería (56 KiB) y el proxy (32 KiB, AUT-4).
+    const path = request.raw.url?.split('?', 1)[0] ?? '';
+    if (path === '/oidc' || path.startsWith('/oidc/')) {
+      const length = Number(request.headers['content-length'] ?? 0);
+      if (length > BODY_LIMIT_BYTES) {
+        return reply.code(413).send({
+          error: {
+            type: 'validation_error',
+            code: 'PAYLOAD_TOO_LARGE',
+            message: 'Payload too large',
+            requestId: request.id,
+          },
+        });
+      }
+    }
+    return undefined;
+  });
+
+  // Todas las respuestas devuelven el id de correlación.
+  app.addHook('onSend', async (request, reply) => {
+    reply.header('x-request-id', request.id);
+  });
+
+  // Errores propios con el envelope de mvp-contracts.md; nunca el valor inválido ni el stack.
+  app.setErrorHandler((err, request, reply) => {
+    if ((err as { validation?: unknown }).validation) {
+      return sendError(request, reply, 400, 'validation_error', 'VALIDATION_FAILED', 'Invalid request');
+    }
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status === 413) {
+      return sendError(request, reply, 413, 'validation_error', 'PAYLOAD_TOO_LARGE', 'Payload too large');
+    }
+    if (status !== undefined && status >= 400 && status < 500) {
+      return sendError(request, reply, status, 'validation_error', 'BAD_REQUEST', 'Bad request');
+    }
+    request.log.error({ err: describeRequestError(err) }, 'unhandled error');
+    return sendError(request, reply, 500, 'internal_error', 'INTERNAL_ERROR', 'Internal error');
+  });
+
+  const lifecycle = createLifecycle();
+  app.decorate('lifecycle', lifecycle);
+  const mailer = deps.mailer ?? createSmtpMailer({ url: config.mail.smtpUrl, from: config.mail.from });
+  app.decorate('mailer', mailer);
+  registerHealthRoutes(app, lifecycle, db);
+
+  const oidc = createOidc({
+    config,
+    db,
+    log: app.log,
+    ...(deps.oidc?.hooks ? { hooks: deps.oidc.hooks } : {}),
+    ...(deps.oidc?.clientSecretPlaceholder ? { clientSecretPlaceholder: deps.oidc.clientSecretPlaceholder } : {}),
+  });
+  const hashLimiter = createHashLimiter(config.hash);
+  registerPortalRoutes(app, {
+    db,
+    oidc,
+    authenticate: createAuthenticator(db, hashLimiter),
+    issuerOrigin: new URL(config.oidc.issuer).origin,
+    login: config.login,
+  });
+  registerSignupRoutes(app, {
+    db, oidc, config,
+    service: createSignupService({ db, mailer, hashLimiter, codeKey: config.signupCodeKey, clock: () => new Date() }),
+  });
+
+  // `app.use` existe cuando middie terminó de cargar (registro diferido de Fastify).
+  void app.register(middie).after(() => {
+    app.use('/oidc', oidc.callback());
+  });
+
+  return app;
+};

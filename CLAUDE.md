@@ -1,0 +1,60 @@
+# nexo-auth-service — convenciones para agentes
+
+Servicio de identidad central de NEXO (Fastify + PostgreSQL). Diseño en `docs/`
+(arquitectura, contratos, modelo de datos, ADRs `AUTH-NNN`). El código y los tests de este
+repo son la verdad técnica.
+
+## Estado del repo
+
+- Esqueleto de AUT-1: arranca, tiene `/livez` y `/readyz`, config validada, migraciones
+  listas y tests contra PostgreSQL real. Desde AUT-6 hay provider OIDC en `/oidc` y login por el Portal (`src/oidc/`, único
+  módulo que importa `oidc-provider`). Config nueva obligatoria: `OIDC_ISSUER`, `OIDC_JWKS`, `OIDC_COOKIE_KEYS` (`pnpm keys:dev`). `HOST` solo loopback hasta AUT-13.
+  Desde AUT-8 el login frena por email e IP (GCRA en la tabla `login_throttle`; 5 por email y 30 por IP cada 15 min, `LOGIN_*`), acota los hashes
+  Argon2 (`HASH_CONCURRENCY` 3 + cola `HASH_QUEUE` 16), tiene un freno grueso por IP en `onRequest` (`REQUEST_LIMIT_PER_MIN`, 300) y audita cada
+  intento en `audit_events` (append-only). Todo fallo del login es el mismo 401; los frenos, el mismo 429 `RATE_LIMITED` con `Retry-After`.
+- Hay tablas de identidad y organización (AUT-5: usuarios, tenants, memberships, applications,
+  accesos, OAuth clients) y un seed de desarrollo: `pnpm db:seed` (variables `SEED_*` en
+  `.env.example`; solo dev/test contra una base local; el secreto del client sale una vez por
+  stdout). Sin `.env`, exportar las variables y correr `node src/cli/seed-dev.ts`.
+- Desde AUT-14 está la base de registro abierto: migración `signup` (`applications.self_signup`,
+  `users.display_name`, `signup_challenges`), puerto `Mailer` (`src/mail/`, `nodemailer` solo en
+  `src/mail/smtp-mailer.ts`), Mailpit en `docker-compose.yml` (`127.0.0.1:1025`/`8025`), config
+  obligatoria `MAIL_SMTP_URL`, `MAIL_FROM` y `SIGNUP_CODE_KEY` (`pnpm keys:dev`), `prompt=create`
+  en `/oidc` (interacción a `/registro/<uid>`, `ttl.Interaction` 1800) y `mode`/`signupAllowed`
+  en `GET /v1/portal/interactions/:id`. `SEED_APP_SELF_SIGNUP` (default `true`) en el seed.
+- Desde AUT-15, `POST /v1/portal/signups`, `/verify` y `/complete` crean cuentas o vinculan la app a una cuenta
+  existente desde una interacción válida. El adaptador SMTP intenta el envío después de persistir el desafío. Los
+  frenos se configuran con `SIGNUP_*`, el hash comparte el límite del login y el ID token incluye `name` con `profile`.
+- **El pipeline del kit (`.claude/pipeline.json`, hooks) se arma después del MVP.** Hasta
+  entonces no hay pre-commit que proteja `main`: los agentes no commitean y nunca trabajan
+  sobre `main`; commitea Juan. Los issues viven en `docs/issues/`.
+- `spikes/` queda fuera del esqueleto: tiene su propio `package.json` y no entra al
+  `tsconfig`, al lint ni a Vitest.
+
+## Stack y comandos
+
+- Node 24, pnpm 12, ESM. TypeScript se ejecuta con el type stripping nativo de Node: los
+  imports locales llevan la extensión `.ts` (`import { buildApp } from './app.ts'`).
+- Sin ORM: SQL explícito con `pg` (un `Pool` único, `src/shared/db.ts`).
+- `pnpm db:up` / `pnpm db:down`: Postgres 18 local con docker compose (puerto `127.0.0.1:5437`).
+  Copiar `.env.example` a `.env` (credencial local de compose, no secreta).
+- `pnpm dev` (con `--watch`), `pnpm start`.
+- `pnpm typecheck`, `pnpm lint` (oxlint con `--type-aware`, regla `no-floating-promises`).
+- `pnpm test` corre tres projects de Vitest: `unit`, `integration` (sin DB) y `db`. **Necesita
+  Docker prendido y Postgres arriba** (`pnpm db:up`). `pnpm test:unit` corre solo `unit`.
+- Migraciones con node-pg-migrate, archivos `.sql` (`-- Up Migration` / `-- Down Migration`) en
+  `migrations/`: `pnpm db:migrate`, `pnpm db:migrate:down`, `pnpm db:migrate:create <nombre>`.
+  Las migraciones son siempre nuevas: nunca se edita una ya aplicada.
+- No usar `cd` dentro de este repo en Git Bash (un version manager falla al entrar): usar
+  `pnpm --dir <repo> ...` y `git -C <repo> ...`.
+
+## Reglas del servicio
+
+- Config solo desde el entorno, validada por `loadConfig` (`src/shared/config.ts`): los errores
+  nombran el campo, nunca el valor. Un `DATABASE_URL` inválido frena el arranque; una DB
+  caída NO: el proceso arranca y `/readyz` da 503 (D1 de AUT-1).
+- Logs: nunca headers, bodies ni query strings. La redacción de `logger.ts` es defensa en
+  profundidad. No loguear errores de `pg` ni clientes enteros: usar `describeDbError`.
+- El request ID lo genera siempre el servicio (`req_` + 32 hex).
+- ADRs en `docs/adr/`, serie `AUTH-NNN` (hoy `AUTH-001` a `AUTH-009`). Antes de escribir uno,
+  verificar que el número esté libre en `main` y en las demás ramas.

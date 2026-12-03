@@ -8,6 +8,12 @@ JSON UTF-8 en APIs propias con envelope de éxito `{ "data": { ... } }`; errores
 
 APIs de administración requieren `Authorization: Bearer <access_token>` emitido para audiencia `nexo-auth-management`, expiración corta y scopes/roles requeridos validados server-side con estado actual. El token debe ser access token, nunca ID token.
 
+## Autorización OIDC desde una app
+
+`GET /oidc/auth` acepta `prompt=create` junto con los parámetros habituales de Authorization Code con PKCE. El provider
+redirige a `/registro/<uid>` para iniciar esa interacción. Discovery en `/oidc/.well-known/openid-configuration` publica
+`prompt_values_supported: ["none", "login", "create"]`. Combinar `create` con `none` devuelve `invalid_request`.
+
 ## APIs propias propuestas
 
 | Operación | Método/ruta propuesta | Actor | Efecto y status |
@@ -28,6 +34,7 @@ APIs de administración requieren `Authorization: Bearer <access_token>` emitido
 | Reenviar invitación | `POST /v1/tenants/{tenantId}/invitations/{invitationId}/resend` | operador/admin scoped | Rotación + envío post-commit; 202 |
 | OIDC interaction status | `GET /v1/portal/interactions/{interactionId}` | Cookie central de Auth | Contexto mínimo de interacción válida; 200/404 genérico |
 | Continuar login OIDC | `POST /v1/portal/sessions` | Cookie central + interactionId | No es login OAuth alternativo; autentica dentro de interacción; 200 continuation opaca |
+| Registro abierto | `POST /v1/portal/signups`, `POST /v1/portal/signups/verify`, `POST /v1/portal/signups/complete` | Cookie `_interaction` + interactionId | Solicita código, verifica y vincula la cuenta o completa el alta |
 | Estado sesión central | `GET /v1/portal/session` | Cookie host-only de Auth | Perfil mínimo, nunca tokens; 200/401 |
 | Logout central | `DELETE /v1/portal/session` | Cookie host-only + CSRF | Revoca session/grants/refresh atómicamente; 204 |
 | Solicitar recovery | `POST /v1/password-recovery-requests` | Público; `{email}` | Genérico y token anterior invalidado; 202 |
@@ -58,8 +65,11 @@ Todos los campos de ejemplo son propuestas del contrato NEXO, no extensiones al 
 | `POST /v1/invitations/context` | `token` | `{data:{mode:"NEW"\|"EXISTING",maskedEmail,tenantName,applications[]}}`; 200; no consume; no-store |
 | `POST /v1/invitations/accept` | NEW: `token`, `newPassword`, `passwordConfirmation`; EXISTING: `token`, `currentPassword` | `{data:{accepted:true}}`; 200, sin sesión/tokens; rechaza campos de credencial de la otra rama |
 | `POST .../invitations/{id}/resend` | `Idempotency-Key` | `{data:{invitationId,deliveryStatus}}`; 202 |
-| `GET /v1/portal/interactions/{interactionId}` | cookie central Auth | `{data:{interactionId,clientName,maskedEmail?,mode}}`; 200 |
+| `GET /v1/portal/interactions/{interactionId}` | cookie central Auth | `{data:{interactionId,clientName,mode,signupAllowed}}`; 200 (`mode`: `"login"` \| `"signup"` con `prompt=create`; `signupAllowed`: `self_signup` y app+tenant `active`) |
 | `POST /v1/portal/sessions` | `interactionId`, `email`, `password` | `{data:{continuation}}`; 200; response no token/cookie de app |
+| `POST /v1/portal/signups` | `interactionId`, `email` | `{data:{expiresInS:600,resendAfterS:60}}`; 202; igual para emails nuevos y existentes |
+| `POST /v1/portal/signups/verify` | `interactionId`, `code` (exactamente seis dígitos) | `{data:{next:"profile"}}` para email nuevo o `{data:{next:"continue",continuation,account:{access,addedApp,otherApps}}}` para cuenta existente; 200 |
+| `POST /v1/portal/signups/complete` | `interactionId`, `name`, `password` | `{data:{continuation}}`; 200 |
 | `GET /v1/portal/session` | cookie host-only Auth | `{data:{authenticated,user:{id,displayName?},expiresAt}}`; 200 |
 | `DELETE /v1/portal/session` | cookie Auth + CSRF | 204; expiración de cookie central |
 | `POST /v1/password-recovery-requests` | `email`, `Idempotency-Key?` | `{data:{accepted:true}}`; 202, respuesta constante |
@@ -115,6 +125,39 @@ Mutaciones desde browser usan CSRF y validación Origin según perfil. Logout lo
 | Session status | 200 autenticada, 401 sin sesión |
 | Invalid credentials / no autorizado / scoped resource | 401 / 403 o 404 según si revelar el recurso es seguro |
 | Invalid/expired/replayed invitation/recovery token | 400 genérico tras token presentation; 409 cuando identidad/contexto autenticado está establecido |
-| Throttled | 429 + `Retry-After`, sin revelar email |
+| Throttled | 429 + `Retry-After` (segundos enteros >= 1), sin revelar email |
+
+Cuerpo exacto del 429 (AUT-8; igual para IP, email, cuenta existente o no, cola de hashes llena y freno grueso por IP; con `Cache-Control: no-store`):
+`{"error":{"type":"rate_limit","code":"RATE_LIMITED","message":"Too many attempts","requestId":"req_..."}}`. `Retry-After`: login por email
+hasta `W/L` (180 s por defecto), por IP hasta 30 s, cola de hashes 5 s, freno grueso hasta 60 s. El 429 no se audita.
 
 Ejemplos de códigos estables propios: `INVALID_REQUEST`, `INVALID_CREDENTIALS`, `INVITATION_INVALID`, `INVITATION_CONTEXT_CHANGED`, `TOKEN_EXPIRED`, `ACCESS_DENIED`, `RATE_LIMITED`, `CONFLICT`. No exponer si email existe antes de presentar secreto válido; tenant admin puede ver solo recursos scoped permitidos.
+
+### Registro abierto (AUT-15)
+
+Los tres POST requieren `Origin` igual al del issuer, envían `Cache-Control: no-store` y validan que
+`interactionId` coincida con la interacción de la cookie `_interaction`. Aceptan JSON con topes brutos de
+320 para `email`, 16 para `code`, 400 para `name` y 1024 para `password`. El servicio normaliza el email,
+requiere una dirección individual y exige un código de seis dígitos sin transformar. El nombre se recorta y mide
+de 1 a 80 code points. La contraseña se conserva tal como se envió, mide de 15 a 128 code points y difiere del email
+al compararlos normalizados.
+
+| Ruta | HTTP | Código y situación |
+|---|---:|---|
+| Las tres | 403 | `ACCESS_DENIED` si falta el Origin o difiere |
+| Las tres | 404 | `NOT_FOUND` si la interacción es inválida o venció |
+| Las tres | 403 | `SIGNUP_CLOSED` si la app tiene el registro cerrado o quedó suspendido su contexto |
+| Las tres | 429 | `RATE_LIMITED` con `Retry-After`. En `/signups` incluye el reenvío al mismo email antes de 60 s. Cambiar el email reemplaza el desafío sin esa espera. En `/complete` incluye cola de hashes llena, con espera de 5 s. |
+| `/signups` | 400 | `VALIDATION_FAILED` con `details: [{field:"email",code:"EMAIL_INVALID"}]` para email inválido |
+| `/verify` | 400 | `VALIDATION_FAILED` con detalle de `code` si su formato es inválido |
+| `/verify` | 400 | `CODE_INVALID` con `details: [{field:"code",code:"CODE_INVALID",attemptsLeft}]` (de 4 a 1) |
+| `/verify` | 400 | `CODE_EXPIRED` si el desafío se agotó, venció, se verificó, fue reemplazado o dejó de estar disponible |
+| `/verify` | 403 | `ACCOUNT_UNAVAILABLE` si el usuario está suspendido y el código es correcto |
+| `/complete` | 400 | `VALIDATION_FAILED` con todos los campos inválidos. Códigos `NAME_REQUIRED`, `NAME_TOO_LONG`, `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`, `PASSWORD_EQUALS_EMAIL`. |
+| `/complete` | 400 | `CODE_EXPIRED` si el desafío verificado ya se consumió, se reemplazó o pasaron más de 900 s desde la verificación |
+| `/complete` | 409 | `ACCOUNT_EXISTS` si el email se registró entre `/verify` y `/complete` |
+
+En `/verify`, `account.access` es `granted` o `denied`. Con acceso concedido, `addedApp` trae el nombre
+de la app si se vinculó en ese paso, y `otherApps` contiene hasta diez apps activas ordenadas por nombre y excluye la actual.
+Sin acceso, la continuación devuelve `access_denied` a la app, `addedApp` es `null` y `otherApps` es `[]`.
+El ID token incluye `name` con el nombre del perfil cuando el client pide `profile`.

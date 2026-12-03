@@ -6,12 +6,12 @@
 
 | Tabla | Campos relevantes propuestos | Constraints/índices clave |
 |---|---|---|
-| `users` | `id`, `status`, `security_version`, `created_at`, `updated_at`, `disabled_at` | PK; status acotado; CAS version al cambiar estado global/password |
+| `users` | `id`, `status`, `display_name` (NULL, 1-80 chars), `security_version`, `created_at`, `updated_at`, `disabled_at` | PK; status acotado; `display_name` completado en registro (AUT-14); CAS version al cambiar estado global/password |
 | `user_emails` | `id`, `user_id`, `email_normalized`, `verified_at`, `is_primary` | UNIQUE email normalizado según política global; FK user; índices lookup |
 | `credentials` | `id`, `user_id`, `kind`, `secret_hash`, `created_at`, `changed_at`, `disabled_at` | FK user; `kind=password`; máximo una credential password activa por user; hash no recuperable |
 | `tenants` | `id`, `name`, `status`, `security_version`, timestamps | PK; status acotado; CAS version |
 | `memberships` | `id`, `tenant_id`, `user_id`, `status`, `security_version`, timestamps | FK; UNIQUE (`tenant_id`,`user_id`); índices por tenant/status y user/status; CAS version |
-| `applications` | `id`, `tenant_id`, `name`, `status`, `security_version` | FK tenant; UNIQUE tenant+slug; índice tenant/status; CAS version |
+| `applications` | `id`, `tenant_id`, `name`, `status`, `self_signup` (`false` por defecto), `security_version` | FK tenant; UNIQUE tenant+slug; índice tenant/status; `self_signup` habilita registro abierto (AUT-14); CAS version |
 | `oauth_clients` | `id`, `application_id`, `client_id`, `client_type`, `secret_hash`/referencia secreta, `status` | UNIQUE client_id; FK application; secrets de cliente no legibles; nunca guardar secret en claro |
 | `oauth_redirect_uris` | `client_id`, `redirect_uri` | FK client; UNIQUE client+URI; comparación exacta; no wildcard en MVP |
 | `application_accesses` | `id`, `tenant_id`, `membership_id`, `application_id`, `status`, `security_version`, timestamps | FK compuesto que fuerza mismo Tenant; UNIQUE membership+application; índices tenant/app y membership/status; CAS version |
@@ -27,10 +27,20 @@
 | `refresh_token_families` | `id`, `authorization_id`, `user_id`, `created_at`, `expires_at`, `revoked_at`, `reuse_detected_at` | FK; index user/status y authorization/status |
 | `refresh_tokens` | `id`, `family_id`, `token_hash`, `parent_id`, `issued_at`, `expires_at`, `consumed_at`, `revoked_at` | hash único; index family/expiry; solo un descendiente activo por familia según estado |
 | `audit_events` | actor/tenant/resource/action/time/request ID y metadata permitida | append-only lógico; índices tenant/time y resource; metadata sin secreto/PII excesiva |
+| `audit_events` (AUT-8, AUT-14) | `id` uuidv7, `occurred_at`, `action` (CHECK `auth.login.succeeded`/`auth.login.failed`/`auth.signup.code_requested`/`auth.signup.code_failed`/`auth.signup.account_created`/`auth.signup.app_linked`), `actor_user_id` NULL FK RESTRICT, `tenant_id` NULL, `request_id`, `ip` inet NULL, `metadata` jsonb | trigger que rechaza `UPDATE`; metadata objeto <= 2048 bytes (`emailHash`, `clientId`, `reason`, `access`, `addedAccess`, `accountExists`; nunca password ni email en claro); índices `(occurred_at)` y `(actor_user_id, occurred_at)`; `DELETE` abierto para la retención (AUT-13) |
+| `login_throttle` (AUT-8, AUT-14) | `scope` (`login_email`/`login_ip`/`signup_email`/`signup_ip`/`signup_verify_ip`/`signup_verify_email`), `key_hash` bytea (SHA-256, 32 B), `tat` timestamptz | PK `(scope, key_hash)`; GCRA: `tat` = theoretical arrival time; sin índice de `tat` hasta el job de limpieza (S2) |
+| `signup_challenges` (AUT-14) | `id` uuidv7, `interaction_uid` (1-128), `client_id`, `application_id` FK `applications`, `email_normalized` (`COLLATE "C"`, minúsculas <= 254), `code_hmac` (32 B), `attempts` (0..5), `created_at`, `expires_at`, `verified_at`, `consumed_at`, `superseded_at` | CHECKs de formato/estado/expiración (`consumed_at IS NULL OR verified_at IS NOT NULL`); UNIQUE parcial `(interaction_uid)` WHERE `consumed_at IS NULL AND superseded_at IS NULL` |
 
 El modelado separa Application por Tenant de OAuth client técnico. El panel tenant-admin es una Application reservada dentro de cada Tenant; la consola platform es una Application reservada dentro del Tenant de sistema. Ambas usan `applications`/`oauth_clients` normales, sin tabla duplicada de management clients. `tenant_id` redundante solo se acepta con FK compuesta. Scopes derivan de grants vigentes y ApplicationAccess activa al panel del Tenant, validados server-side. No hay master secret. Bootstrap crea grant de operador y marca one-shot en el mismo commit.
 
 ## Invariantes de integridad
+
+En AUT-15, un desafío vivo puede estar pendiente, verificado, vencido o agotado. En todos esos estados
+`consumed_at` y `superseded_at` siguen nulos. Vence a los 600 s y admite hasta cinco intentos reservados de forma
+atómica. Una verificación correcta habilita 900 s para completar un perfil nuevo, dentro de la vida de la interacción.
+El vínculo de una cuenta existente consume el desafío al verificar. El alta nueva lo consume junto con la cuenta.
+Un reenvío marca `superseded_at` en el anterior. El índice parcial sobre `interaction_uid` de filas reemplazadas
+permite reconocer su HMAC y responder `CODE_EXPIRED` sin guardar el código en claro.
 
 1. Membership conecta exactamente un User y Tenant; no se duplican pares.
 2. Application pertenece a un único Tenant.
@@ -68,3 +78,9 @@ Diseñar índices desde consultas de flujo: resolución de User por email normal
 ## Retención y migración
 
 Tokens expirados se limpian por job con ventana de seguridad; tokens consumidos de refresh se conservan hasta expiración de familia + skew para detectar reuse. Definir retención de datos personales con requisitos de privacidad antes de producción. Migraciones versionadas, pequeñas y expand-contract para cambios incompatibles. Prohibido depender de sincronización automática de ORM como fuente de verdad del schema. Diseñar plan de backup/restore y prueba de restore para un entorno productivo.
+
+
+## Actualización AUT-6
+
+- `oidc_payloads` (kind, id_hash SHA-256 bytea, payload jsonb sin jti, grant_id, uid, expires_at, consumed_at): adapter de la librería; resuelve `oauth_authorizations` y `authorization_codes` en S1 (no se crean esas tablas).
+- `sso_sessions` agrega `oidc_session_uid` y `revoke_reason` (expired, reauthenticated, logout, security_version); UNIQUE parcial por uid vigente.

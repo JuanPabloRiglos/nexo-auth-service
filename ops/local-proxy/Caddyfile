@@ -1,0 +1,57 @@
+# Proxy local de NEXO (AUT-4): Auth y Portal como UN sitio en https://auth.localhost.
+# Solo desarrollo. Guía: README.md de esta carpeta.
+{
+	# Sin API de admin: `caddy trust` no se usa (la confianza en la CA va por certutil, ver README).
+	admin off
+	local_certs
+	skip_install_trust
+
+	# Solo loopback, sin listener en el puerto 80 ni UDP (HTTP/3).
+	default_bind 127.0.0.1 [::1]
+	auto_https disable_redirects
+	http_port {$PROXY_HTTP_PORT:80}
+	https_port {$PROXY_HTTPS_PORT:443}
+	servers {
+		protocols h1 h2
+	}
+}
+
+auth.localhost {
+	tls internal
+
+	# Un cliente no puede falsear el origen que ven Auth y Astro: Caddy pisa X-Forwarded-For/Proto/Host
+	# (reverse_proxy, sin trusted_proxies) y se descartan el resto de las cabeceras de proxy.
+	request_header -Forwarded
+	request_header -X-Forwarded-Port
+	request_header -X-Forwarded-Prefix
+	request_header -X-Real-IP
+	request_header -X-Forwarded-Server
+	request_header -X-Forwarded-Ssl
+	request_header -X-Original-URL
+	request_header -X-Client-IP
+
+	# Límite de body de 32 KiB a nivel de sitio. `max_size` corta los chunked, pero el upstream igual recibe
+	# el request: por eso el 413 por Content-Length se responde antes de cualquier reverse_proxy.
+	request_body {
+		max_size 32KiB
+	}
+	@too_big expression `{http.request.header.Content-Length}.matches("^[0-9]+$") && int({http.request.header.Content-Length}) > 32768`
+	handle @too_big {
+		respond "Payload Too Large" 413
+	}
+
+	@auth path /oidc/* /v1/*
+	handle @auth {
+		reverse_proxy {$AUTH_UPSTREAM:127.0.0.1:3100}
+	}
+
+	handle {
+		# `?` = solo si el Portal no la puso: cubre /_astro/*, que no pasa por su middleware (AUP-2).
+		# La CSP no se toca. Sin HSTS en local.
+		header ?X-Content-Type-Options nosniff
+		header ?X-Frame-Options DENY
+		header ?Referrer-Policy no-referrer
+		header ?Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		reverse_proxy {$PORTAL_UPSTREAM:127.0.0.1:4321}
+	}
+}

@@ -6,7 +6,7 @@
 
 Node.js + TypeScript, Fastify y PostgreSQL en un proceso modular por features. Para el portfolio, esta forma conserva boundaries que se pueden probar y evolucionar sin pagar desde el inicio el costo operativo de varios servicios. Realtime es otro proceso y dueño de su persistencia; Auth no depende de él para autorizar requests del MVP.
 
-La secuencia de arranque propuesta es: cargar y validar configuración; crear pool de PostgreSQL; registrar plugins y decoradores; registrar hooks transversales; registrar módulos/rutas; iniciar listener. Si un recurso requerido no está disponible, el proceso falla al arrancar en vez de aceptar tráfico parcialmente funcional.
+La secuencia de arranque propuesta es: cargar y validar configuración; crear pool de PostgreSQL; registrar plugins y decoradores; registrar hooks transversales; registrar módulos/rutas; iniciar listener. Si la configuración es inválida o falta, el proceso falla al arrancar sin escuchar. Una dependencia caída (PostgreSQL) no impide arrancar: el proceso queda vivo (`/livez` 200) y `/readyz` responde 503 hasta que la dependencia responda, así no recibe tráfico parcialmente funcional.
 
 ## Módulos y dependencias
 
@@ -18,7 +18,8 @@ La secuencia de arranque propuesta es: cargar y validar configuración; crear po
 | `access` | ApplicationAccess y autorización contextual | identity, tenants, applications |
 | `sessions` | sesión central, consentimiento/autorización persistida y logout | identity, adaptador OIDC, persistencia |
 | `administration` | provisionamiento de plataforma y administración de Tenant-scoped | features de dominio, auditoría |
-| `notifications` | envío de mensajes transaccionales por interfaz | proveedor de email |
+| `notifications` / `mail` (`src/mail/`) | envío de mensajes transaccionales por interfaz (`Mailer`) | adaptador SMTP (`nodemailer`, único módulo que lo importa; Mailpit en local) |
+| `signup` (`src/signup/`) | emitir y verificar desafíos de email, crear cuentas y vincular accesos desde una interacción OIDC | identidad, acceso, auditoría, PostgreSQL y puerto `Mailer` |
 | `shared` | errores, config tipada, logging, IDs de request, reloj | librerías base; sin reglas de negocio |
 
 La dirección de dependencia va desde transporte hacia casos de uso y persistencia. Los casos de uso reciben datos explícitos y no reciben `request`/`reply` de Fastify. Los adaptadores de PostgreSQL, email y biblioteca OIDC son detalles reemplazables detrás de interfaces pequeñas solo cuando aporten pruebas o aislamiento real. No se creará una abstracción genérica de repositorio por tabla.
@@ -41,9 +42,16 @@ El ciclo OIDC vive en la biblioteca elegida y sus callbacks/adaptadores; no se r
 
 ## Configuración y operación
 
+AUT-15 aplica GCRA de PostgreSQL antes de operaciones costosas. Los pedidos de código tienen límites por IP y email.
+Verificar y completar comparten un límite por IP y la verificación suma uno por email del desafío con ventana fija de
+24 horas. Cambiar el email reemplaza el desafío vivo de inmediato. Para reenviar al mismo email hay que esperar 60 s.
+Las emisiones concurrentes se serializan por interacción. El mail se intenta después de que se confirme el desafío.
+Verificar reserva un intento con un `UPDATE` condicional. El alta y el vínculo confirman sus escrituras y auditoría
+junto con el consumo del desafío. Login y registro comparten la capacidad de Argon2 del proceso.
+
 La configuración se carga en un módulo único, se valida al inicio y se tipa como estructura inmutable. Valores propuestos de configuración: issuer público; URLs exactas de callback/logout por client; Postgres; claves de firma OIDC y `kid`; secreto del OAuth client confidential; origen del Portal; parámetros de cookie; expiraciones; timeouts; remitente/adapter SMTP sandbox; límites de rate/hash; entorno. Secretos solo por secret manager o variables seguras. No hay machine-admin master secret. Una plantilla futura lista nombres y propósito sin valores.
 
-Límites iniciales propuestos y configurables por entorno: JSON body máximo 32 KiB, request total 10 s, query DB statement timeout 2 s, pool DB limitado, login IP 30 intentos/15 min y email normalizado 5 intentos/15 min, recovery 3/IP/h y 1/email/h, creación/reenvío de invitaciones 20/actor/min y máximo 20 aplicaciones por invitación. Context y aceptación de invitación comparten limitador 30 solicitudes/IP/15 min y 5/token hash/15 min, con almacén de claves acotado y rechazo al saturarse; ninguna ruta permite eludir la cota de la otra. Hash concurrency 4 por proceso con cola acotada 16 y rechazo 429 cuando llena; listados admin limit 100. Se calibran con benchmark y amenaza antes de exposición pública. En desarrollo, SMTP sandbox; sin envío real.
+Límites iniciales propuestos y configurables por entorno: JSON body máximo 32 KiB, request total 10 s, query DB statement timeout 2 s, pool DB limitado, login IP 30 intentos/15 min y email normalizado 5 intentos/15 min, recovery 3/IP/h y 1/email/h, creación/reenvío de invitaciones 20/actor/min y máximo 20 aplicaciones por invitación. Context y aceptación de invitación comparten limitador 30 solicitudes/IP/15 min y 5/token hash/15 min, con almacén de claves acotado y rechazo al saturarse; ninguna ruta permite eludir la cota de la otra. Hash concurrency 3 por proceso (AUT-8: `@node-rs/argon2` usa el threadpool de libuv, 4 hilos compartidos con `fs` y `dns`; configurable con `HASH_CONCURRENCY`) con cola acotada 16 y rechazo 429 cuando llena; el login se frena con GCRA (generic cell rate algorithm) sobre PostgreSQL, una fila por clave en `login_throttle`, decisión y escritura en un solo statement (sirve con varios procesos), sin reset del contador al login correcto, más un freno grueso por IP de 300 requests/min en memoria en `onRequest`; listados admin limit 100. Se calibran con benchmark y amenaza antes de exposición pública. En desarrollo, SMTP sandbox; sin envío real.
 
 ## Origen browser y ownership de sesión
 
