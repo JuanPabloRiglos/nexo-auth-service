@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { Type } from 'typebox';
 
 import { authorizeClient, findApplicationSignupInfo } from '../access/authorize-client.ts';
+import { parseHomeUrl } from '../access/home-url.ts';
 import { recordAuditEvent } from '../audit/audit-events.ts';
 import type { Authenticator } from '../identity/authenticate.ts';
 import { auditEmailHash, emailDigest } from '../identity/email.ts';
@@ -96,6 +97,8 @@ export const registerPortalRoutes = (app: FastifyInstance, deps: PortalDeps): vo
         clientName: appInfo.name,
         mode,
         signupAllowed: appInfo.selfSignup,
+        // AUT-7 D3: la columna se revalida; nunca se arma con datos del request.
+        homeUrl: parseHomeUrl(appInfo.homeUrl),
       },
     });
   });
@@ -179,10 +182,11 @@ export const registerPortalRoutes = (app: FastifyInstance, deps: PortalDeps): vo
         ip: audit.ip,
         metadata: { emailHash: audit.emailHash, clientId: audit.clientId, access: access ? 'granted' : 'denied' },
       });
-      const continuation = access
-        ? await oidc.finishLogin(request.raw, reply.raw, result.userId)
-        : await oidc.denyInteraction(request.raw, reply.raw, 'access_denied');
-      return reply.header('cache-control', 'no-store').send({ data: { continuation } });
+      // AUT-7 D1: sin acceso se avisa al Portal y NO se resuelve la interacción: ni denyInteraction,
+      // ni finishLogin, ni sesión central nueva. La interacción vence sola (ttl.Interaction).
+      if (!access) return reply.header('cache-control', 'no-store').send({ data: { access: 'denied' } });
+      const continuation = await oidc.finishLogin(request.raw, reply.raw, result.userId);
+      return reply.header('cache-control', 'no-store').send({ data: { access: 'granted', continuation } });
     },
   );
 };

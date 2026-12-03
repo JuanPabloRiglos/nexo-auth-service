@@ -25,6 +25,9 @@ repo son la verdad técnica.
 - Desde AUT-15, `POST /v1/portal/signups`, `/verify` y `/complete` crean cuentas o vinculan la app a una cuenta
   existente desde una interacción válida. El adaptador SMTP intenta el envío después de persistir el desafío. Los
   frenos se configuran con `SIGNUP_*`, el hash comparte el límite del login y el ID token incluye `name` con `profile`.
+- Desde AUT-7, `POST /v1/portal/sessions` responde `access: "granted"` (con `continuation`) o `access: "denied"` (sin
+  `continuation`; no resuelve la interacción ni crea sesión) y `GET /v1/portal/interactions/:id` suma `homeUrl`
+  (`applications.home_url`, revalidada con `src/access/home-url.ts`). `SEED_APP_HOME_URL` (opcional) la carga en el seed.
 - **El pipeline del kit (`.claude/pipeline.json`, hooks) se arma después del MVP.** Hasta
   entonces no hay pre-commit que proteja `main`: los agentes no commitean y nunca trabajan
   sobre `main`; commitea Juan. Los issues viven en `docs/issues/`.

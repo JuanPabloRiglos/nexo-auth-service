@@ -88,7 +88,7 @@ describe('AUT-6 login de punta a punta (lado servicio)', () => {
     const details = await browser.request(`${stack.baseUrl}/v1/portal/interactions/${interactionId}`);
     expect(details.status).toBe(200);
     expect(await details.json()).toEqual({
-      data: { interactionId, clientName: 'Brújula', mode: 'login', signupAllowed: true },
+      data: { interactionId, clientName: 'Brújula', mode: 'login', signupAllowed: true, homeUrl: 'http://localhost:5173/' },
     });
 
     const login = await browser.request(`${stack.baseUrl}/v1/portal/sessions`, {
@@ -97,7 +97,9 @@ describe('AUT-6 login de punta a punta (lado servicio)', () => {
       body: JSON.stringify({ interactionId, email: EMAIL, password: PASSWORD }),
     });
     expect(login.status).toBe(200);
-    const continuation = ((await login.json()) as any).data.continuation as string;
+    const loginBody = (await login.json()) as any;
+    expect(loginBody.data.access).toBe('granted');
+    const continuation = loginBody.data.continuation as string;
     expect(continuation).toMatch(/^\/oidc\/auth\/[\w-]+$/);
 
     const done = await browser.follow(`${stack.baseUrl}${continuation}`);
@@ -390,11 +392,12 @@ describe('AUT-6 login de punta a punta (lado servicio)', () => {
     expect(get.status).toBe(404);
   });
 
-  it('AUT-6-AC5: user sin ApplicationAccess -> error=access_denied y 0 codes; acceso quitado entre code y canje -> invalid_grant', async () => {
+  it('AUT-6-AC5: user sin ApplicationAccess -> 200 access denied (AUT-7), sin error hacia la app y 0 codes; acceso quitado entre code y canje -> invalid_grant', async () => {
     await stack.db.query("UPDATE application_accesses SET status = 'suspended'");
     const denied = await runAuthorization(stack, new Browser());
     expect(denied.loginResponse?.status).toBe(200);
-    expect(denied.error).toBe('access_denied');
+    expect(denied.loginResponse?.body).toEqual({ data: { access: 'denied' } });
+    expect(denied.error).toBeUndefined();
     expect(denied.code).toBeUndefined();
     expect(await count("SELECT count(*) AS n FROM oidc_payloads WHERE kind = 'AuthorizationCode'")).toBe(0);
     expect(await count('SELECT count(*) AS n FROM sso_sessions')).toBe(0);
