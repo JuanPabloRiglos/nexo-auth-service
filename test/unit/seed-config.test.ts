@@ -76,6 +76,20 @@ describe('loadSeedConfig', () => {
     const errors = errorsOf({ ...VALID, SEED_USER_PASSWORD: 'corta-secreta' });
     expect(JSON.stringify(errors)).not.toContain('corta-secreta');
   });
+
+  it('AUT-14-AC6: SEED_APP_SELF_SIGNUP default true, acepta true/false y rechaza otro valor', () => {
+    const def = loadSeedConfig(VALID);
+    expect(def.ok).toBe(true);
+    if (def.ok) expect(def.config.selfSignup).toBe(true);
+
+    const off = loadSeedConfig({ ...VALID, SEED_APP_SELF_SIGNUP: 'false' });
+    expect(off.ok).toBe(true);
+    if (off.ok) expect(off.config.selfSignup).toBe(false);
+
+    const bad = errorsOf({ ...VALID, SEED_APP_SELF_SIGNUP: 'maybe' });
+    expect(bad.map((e) => e.path)).toContain('/SEED_APP_SELF_SIGNUP');
+    expect(JSON.stringify(bad)).not.toContain('maybe');
+  });
 });
 
 describe('guardia de runSeed', () => {

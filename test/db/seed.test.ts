@@ -269,4 +269,14 @@ describe('seed de desarrollo', () => {
     expect(run.stdout.split('SEED_CLIENT_SECRET=').length - 1).toBe(1);
     expect(run.stderr).not.toContain(PASSWORD);
   });
+
+  it('AUT-14-AC6: el seed reconcilia self_signup al correr con true y después con false', async () => {
+    expect((await seed([], seedEnv({ SEED_APP_SELF_SIGNUP: 'true' }))).code).toBe(0);
+    const first = await admin.query<{ self_signup: boolean }>('SELECT self_signup FROM applications');
+    expect(first.rows[0]?.self_signup).toBe(true);
+
+    expect((await seed([], seedEnv({ SEED_APP_SELF_SIGNUP: 'false' }))).code).toBe(0);
+    const second = await admin.query<{ self_signup: boolean }>('SELECT self_signup FROM applications');
+    expect(second.rows[0]?.self_signup).toBe(false);
+  });
 });

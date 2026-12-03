@@ -20,6 +20,16 @@ export type AuthConfig = Readonly<{
   login: Readonly<{ emailLimit: number; ipLimit: number; windowS: number }>;
   hash: Readonly<{ concurrency: number; queue: number }>;
   requestLimitPerMin: number;
+  // AUT-14: correo saliente (SMTP) y clave HMAC para códigos de registro.
+  mail: Readonly<{ smtpUrl: string; from: string }>;
+  signupCodeKey: string;
+  signup: Readonly<{
+    ipLimit: number;
+    emailLimit: number;
+    verifyIpLimit: number;
+    verifyEmailLimit: number;
+    windowS: number;
+  }>;
 }>;
 
 export type LoadConfigResult =
@@ -52,6 +62,14 @@ const EnvSchema = Type.Object({
   OIDC_ISSUER: Type.String({ minLength: 1 }),
   OIDC_JWKS: Type.String({ minLength: 1 }),
   OIDC_COOKIE_KEYS: Type.String({ minLength: 1 }),
+  MAIL_SMTP_URL: Type.String({ minLength: 1 }),
+  MAIL_FROM: Type.String({ minLength: 1 }),
+  SIGNUP_CODE_KEY: Type.String({ minLength: 1 }),
+  SIGNUP_IP_LIMIT: Type.Optional(Type.String({ pattern: INT, default: '20' })),
+  SIGNUP_EMAIL_LIMIT: Type.Optional(Type.String({ pattern: INT, default: '3' })),
+  SIGNUP_VERIFY_IP_LIMIT: Type.Optional(Type.String({ pattern: INT, default: '30' })),
+  SIGNUP_VERIFY_EMAIL_LIMIT: Type.Optional(Type.String({ pattern: INT, default: '10' })),
+  SIGNUP_WINDOW_S: Type.Optional(Type.String({ pattern: INT, default: '900' })),
 });
 
 // allErrors: es input del operador, conviene reportar todo de una. strict: un schema mal
@@ -150,6 +168,28 @@ const parseCookieKeys = (value: string): string[] | { error: string } => {
   return keys;
 };
 
+// AUT-14 D4: URL con protocolo smtp: o smtps:. Nunca propaga el error de new URL() (trae err.input).
+const checkMailSmtpUrl = (value: string): string | undefined => {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return 'must be an smtp or smtps URL';
+  }
+  if (url.protocol !== 'smtp:' && url.protocol !== 'smtps:') return 'must be an smtp or smtps URL';
+  return undefined;
+};
+
+// AUT-14 D4: 3-254 chars, sin ningún carácter de control (\u0000-\u001F, \u007F) por header injection.
+const checkMailFrom = (value: string): string | undefined => {
+  if (value.length < 3 || value.length > 254) return 'must be between 3 and 254 characters';
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return 'must not contain control characters';
+  }
+  return undefined;
+};
+
 export const loadConfig = (env: Env): LoadConfigResult => {
   // Copia solo las claves conocidas; las vacías cuentan como presentes (y fallan su regla).
   const input: Record<string, string> = {};
@@ -187,7 +227,7 @@ export const loadConfig = (env: Env): LoadConfigResult => {
 
   // AUT-8: enteros > 0. W <= 900 porque con L = 1 el Retry-After llega a T = W y el Portal topa
   // la espera en 900 s. HASH_QUEUE puede ser 0 (sin cola).
-  const positive = (name: 'LOGIN_EMAIL_LIMIT' | 'LOGIN_IP_LIMIT' | 'LOGIN_WINDOW_S' | 'HASH_CONCURRENCY' | 'REQUEST_LIMIT_PER_MIN'): number => {
+  const positive = (name: keyof typeof EnvSchema.properties): number => {
     const value = Number(input[name]);
     if (/^[0-9]+$/.test(input[name] ?? '') && value < 1) errors.push({ path: `/${name}`, reason: 'must be at least 1' });
     return value;
@@ -199,6 +239,14 @@ export const loadConfig = (env: Env): LoadConfigResult => {
   const requestLimitPerMin = positive('REQUEST_LIMIT_PER_MIN');
   if (windowS > 900) errors.push({ path: '/LOGIN_WINDOW_S', reason: 'must be at most 900' });
   const hashQueue = Number(input.HASH_QUEUE);
+  const signup = Object.freeze({
+    ipLimit: positive('SIGNUP_IP_LIMIT'),
+    emailLimit: positive('SIGNUP_EMAIL_LIMIT'),
+    verifyIpLimit: positive('SIGNUP_VERIFY_IP_LIMIT'),
+    verifyEmailLimit: positive('SIGNUP_VERIFY_EMAIL_LIMIT'),
+    windowS: positive('SIGNUP_WINDOW_S'),
+  });
+  if (signup.windowS > 900) errors.push({ path: '/SIGNUP_WINDOW_S', reason: 'must be at most 900' });
 
   const host = input.HOST;
   if (host !== undefined && host !== '' && !BIND_HOSTS.has(host)) {
@@ -223,6 +271,18 @@ export const loadConfig = (env: Env): LoadConfigResult => {
     else cookieKeys = parsed;
   }
 
+  if (input.MAIL_SMTP_URL) {
+    const reason = checkMailSmtpUrl(input.MAIL_SMTP_URL);
+    if (reason) errors.push({ path: '/MAIL_SMTP_URL', reason });
+  }
+  if (input.MAIL_FROM) {
+    const reason = checkMailFrom(input.MAIL_FROM);
+    if (reason) errors.push({ path: '/MAIL_FROM', reason });
+  }
+  if (input.SIGNUP_CODE_KEY && !/^[A-Za-z0-9_-]{43,}$/.test(input.SIGNUP_CODE_KEY)) {
+    errors.push({ path: '/SIGNUP_CODE_KEY', reason: 'must be at least 43 base64url characters' });
+  }
+
   if (errors.length > 0) return { ok: false, errors };
 
   return {
@@ -239,6 +299,9 @@ export const loadConfig = (env: Env): LoadConfigResult => {
       login: Object.freeze({ emailLimit, ipLimit, windowS }),
       hash: Object.freeze({ concurrency: hashConcurrency, queue: hashQueue }),
       requestLimitPerMin,
+      mail: Object.freeze({ smtpUrl: input.MAIL_SMTP_URL as string, from: input.MAIL_FROM as string }),
+      signupCodeKey: input.SIGNUP_CODE_KEY as string,
+      signup,
     }),
   };
 };

@@ -8,6 +8,7 @@ import { runSeed } from '../../src/cli/seed-dev.ts';
 import { loadConfig, type AuthConfig } from '../../src/shared/config.ts';
 import { createPool } from '../../src/shared/db.ts';
 import type { OidcTestHooks } from '../../src/oidc/index.ts';
+import { createFakeMailer, type FakeMailer } from '../helpers/fake-mailer.ts';
 import { captureLogs } from '../helpers/logs.ts';
 import { createMigratedDb, type EphemeralDb } from './ephemeral.ts';
 
@@ -36,6 +37,7 @@ export type Stack = {
   applicationId: string;
   userId: string;
   logs: ReturnType<typeof captureLogs>;
+  mailer: FakeMailer;
   jwks: { keys: Record<string, unknown>[] };
   config: AuthConfig;
   env: Record<string, string>;
@@ -65,6 +67,9 @@ export const startStack = async (options: StackOptions = {}): Promise<Stack> => 
     OIDC_ISSUER: `http://127.0.0.1:${port}/oidc`,
     OIDC_JWKS: keys.jwks,
     OIDC_COOKIE_KEYS: keys.cookieKeys,
+    MAIL_SMTP_URL: 'smtp://127.0.0.1:1025',
+    MAIL_FROM: 'Nexo <no-reply@nexo.localhost>',
+    SIGNUP_CODE_KEY: keys.signupCodeKey,
     ...(options.env ?? {}),
   };
   const result = loadConfig(env);
@@ -93,8 +98,10 @@ export const startStack = async (options: StackOptions = {}): Promise<Stack> => 
   if (!clientSecret) throw new Error('el seed no entregó el secreto');
 
   const logs = captureLogs();
+  const mailer = createFakeMailer();
   const app = buildApp(result.config, {
     logStream: logs.stream,
+    mailer,
     oidc: {
       ...(options.hooks ? { hooks: options.hooks } : {}),
       ...(options.clientSecretPlaceholder ? { clientSecretPlaceholder: options.clientSecretPlaceholder } : {}),
@@ -116,6 +123,7 @@ export const startStack = async (options: StackOptions = {}): Promise<Stack> => 
     applicationId: ids.rows[0]?.app_id as string,
     userId: ids.rows[0]?.user_id as string,
     logs,
+    mailer,
     jwks: JSON.parse(keys.jwks) as { keys: Record<string, unknown>[] },
     config: result.config,
     env,
@@ -171,8 +179,8 @@ export class Browser {
       if (res.status >= 300 && res.status < 400 && loc) {
         const next = new URL(loc, current);
         hops.push(next.toString());
-        // La página /login/<uid> es del Portal (Astro): acá no existe, el test se frena en el 303.
-        if (next.pathname.startsWith('/login/')) return { res, url: current, hops };
+        // La página /login/<uid> o /registro/<uid> es del Portal (Astro): acá no existe, el test se frena en el 303.
+        if (next.pathname.startsWith('/login/') || next.pathname.startsWith('/registro/')) return { res, url: current, hops };
         if (next.origin !== new URL(current).origin) return { res, url: current, callback: next, hops };
         current = next.toString();
         continue;

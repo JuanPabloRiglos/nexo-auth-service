@@ -11,6 +11,7 @@ export type SeedConfig = Readonly<{
   tenantName: string;
   appSlug: string;
   appName: string;
+  selfSignup: boolean;
   clientId: string;
   redirectUris: readonly string[];
   userEmail: string;
@@ -28,6 +29,7 @@ const SeedEnvSchema = Type.Object({
   SEED_TENANT_NAME: Type.String({ minLength: 1 }),
   SEED_APP_SLUG: Type.String({ pattern: '^[a-z0-9][a-z0-9-]*$' }),
   SEED_APP_NAME: Type.String({ minLength: 1 }),
+  SEED_APP_SELF_SIGNUP: Type.Optional(Type.Enum(['true', 'false'], { default: 'true' })),
   SEED_CLIENT_ID: Type.String({ pattern: '^[A-Za-z0-9._~-]+$' }),
   SEED_CLIENT_REDIRECT_URIS: Type.String({ minLength: 1 }),
   SEED_USER_EMAIL: Type.String({ minLength: 1 }),
@@ -35,7 +37,7 @@ const SeedEnvSchema = Type.Object({
   SEED_USER_PASSWORD: Type.String({ minLength: 15, maxLength: 128 }),
 });
 
-const ajv = new Ajv({ strict: true, allErrors: true });
+const ajv = new Ajv({ strict: true, allErrors: true, useDefaults: true });
 const validateSeedEnv = ajv.compile(SeedEnvSchema);
 const KEYS = Object.keys(SeedEnvSchema.properties);
 
@@ -96,6 +98,7 @@ export const loadSeedConfig = (env: Env): LoadSeedConfigResult => {
       tenantName: input.SEED_TENANT_NAME as string,
       appSlug: input.SEED_APP_SLUG as string,
       appName: input.SEED_APP_NAME as string,
+      selfSignup: input.SEED_APP_SELF_SIGNUP === 'true',
       clientId: input.SEED_CLIENT_ID as string,
       redirectUris: Object.freeze([...new Set(redirectUris)]),
       userEmail,

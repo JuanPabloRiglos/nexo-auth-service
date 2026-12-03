@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../src/app.ts';
 import { createShutdown } from '../../src/observability/shutdown.ts';
 import { buildTestConfig } from '../helpers/config.ts';
+import { createFakeMailer } from '../helpers/fake-mailer.ts';
 import { captureLogs } from '../helpers/logs.ts';
 
 const REQ_ID = /^req_[0-9a-f]{32}$/;
@@ -22,6 +23,14 @@ describe('health sin base de datos', () => {
     await app.listen({ host: '127.0.0.1', port: 0 });
     return logs;
   };
+
+  it('AUT-14-AC3: arranca con el mailer inyectado aunque no haya servidor SMTP', async () => {
+    const mailer = createFakeMailer();
+    app = buildApp(buildTestConfig({ DATABASE_URL: DEAD_DB, MAIL_SMTP_URL: 'smtp://127.0.0.1:1' }), { mailer });
+    await app.ready();
+    expect(app.mailer).toBe(mailer);
+    expect(mailer.sent).toEqual([]);
+  });
 
   it('AUT-1-AC4: livez 200 sin tocar la DB, con X-Request-Id propio', async () => {
     await start();

@@ -39,11 +39,27 @@ export const authorizeClient = async (
   return { applicationId: row.application_id, applicationName: row.name, tenantId: row.tenant_id };
 };
 
-// Nombre de la Application de un client, para el contexto de la interacción (`clientName`).
-export const findApplicationName = async (db: Queryable, clientId: string): Promise<string | undefined> => {
-  const { rows } = await db.query<{ name: string }>(
-    `SELECT a.name FROM oauth_clients c JOIN applications a ON a.id = c.application_id WHERE c.client_id = $1`,
+export type ApplicationSignupInfo = Pick<ClientAccess, 'applicationId' | 'tenantId'> &
+  Readonly<{ name: string; selfSignup: boolean }>;
+
+// Contexto de la Application de un client para la interacción (`clientName` y `signupAllowed`).
+export const findApplicationSignupInfo = async (
+  db: Queryable,
+  clientId: string,
+  lock = false,
+): Promise<ApplicationSignupInfo | undefined> => {
+  const { rows } = await db.query<{ name: string; self_signup: boolean; application_id: string; tenant_id: string }>(
+    `SELECT a.name, a.id AS application_id, t.id AS tenant_id,
+            (a.self_signup AND a.status = 'active' AND t.status = 'active' AND c.status = 'active') AS self_signup
+       FROM oauth_clients c
+       JOIN applications a ON a.id = c.application_id
+       JOIN tenants t ON t.id = a.tenant_id
+      WHERE c.client_id = $1
+      ${lock ? 'FOR SHARE OF c, a, t' : ''}`,
     [clientId],
   );
-  return rows[0]?.name;
+  const row = rows[0];
+  if (!row) return undefined;
+  return { name: row.name, selfSignup: row.self_signup,
+    applicationId: row.application_id, tenantId: row.tenant_id };
 };

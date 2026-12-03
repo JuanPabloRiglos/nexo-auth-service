@@ -29,7 +29,7 @@ export type OidcOptions = {
   clientSecretPlaceholder?: string;
 };
 
-export type InteractionContext = { uid: string; clientId: string };
+export type InteractionContext = { uid: string; clientId: string; prompt: 'login' | 'create' };
 
 export type Oidc = {
   callback: () => (req: IncomingMessage, res: ServerResponse) => void;
@@ -63,8 +63,9 @@ export const createOidc = (options: OidcOptions): Oidc => {
   };
 
   const findAccount = async (ctx: any, sub: string, token?: any) => {
-    const { rows } = await db.query<{ id: string; email: string | null }>(
-      `SELECT u.id, (SELECT e.email_normalized FROM user_emails e WHERE e.user_id = u.id AND e.is_primary) AS email
+    const { rows } = await db.query<{ id: string; email: string | null; display_name: string | null }>(
+      `SELECT u.id, u.display_name,
+              (SELECT e.email_normalized FROM user_emails e WHERE e.user_id = u.id AND e.is_primary) AS email
          FROM users u WHERE u.id = $1 AND u.status = 'active'`,
       [sub],
     );
@@ -83,7 +84,7 @@ export const createOidc = (options: OidcOptions): Oidc => {
     return {
       accountId: user.id,
       async claims() {
-        return { sub: user.id, email: user.email ?? undefined };
+        return { sub: user.id, email: user.email ?? undefined, name: user.display_name ?? undefined };
       },
     };
   };
@@ -91,6 +92,8 @@ export const createOidc = (options: OidcOptions): Oidc => {
   // T6: el Check es el portero de la sesión central y del acceso (también en SSO sin `prompt`).
   const policy = interactionPolicy.base();
   policy.remove('consent'); // T7: consentimiento implícito, el Portal nunca ve `consent`.
+  // AUT-14 D5: prompt=create (sin Check propio) antes de login para abrir /registro/<uid>.
+  policy.add(new interactionPolicy.Prompt({ name: 'create', requestable: true }), 0);
   policy.get('login').checks.unshift(
     new interactionPolicy.Check(
       'nexo_session',
@@ -114,12 +117,19 @@ export const createOidc = (options: OidcOptions): Oidc => {
 
   const loadExistingGrant = async (ctx: any) => {
     const grantId = ctx.oidc.result?.consent?.grantId || ctx.oidc.session.grantIdFor(ctx.oidc.client.clientId);
-    if (grantId) return ctx.oidc.provider.Grant.find(grantId);
+    if (grantId) {
+      const existing = await ctx.oidc.provider.Grant.find(grantId);
+      if (existing && ctx.oidc.requestParamOIDCScopes.has('profile') && !existing.getOIDCScopeFiltered(new Set(['profile']))) {
+        existing.addOIDCScope('profile');
+        await existing.save();
+      }
+      return existing;
+    }
     const accountId = ctx.oidc.session.accountId;
     const access = accountId ? await authorizeClient(db, accountId, ctx.oidc.client.clientId) : undefined;
     if (!access) return undefined;
     const grant = new ctx.oidc.provider.Grant({ accountId, clientId: ctx.oidc.client.clientId });
-    grant.addOIDCScope('openid email');
+    grant.addOIDCScope('openid email profile');
     grant.addResourceScope(resourceFor(access.applicationId), 'api');
     await grant.save();
     return grant;
@@ -137,13 +147,13 @@ export const createOidc = (options: OidcOptions): Oidc => {
     loadExistingGrant,
     // S1: solo Code. Sin implicit/hybrid (id_token, token) ni offline_access (no hay refresh hasta S2).
     responseTypes: ['code'],
-    scopes: ['openid'],
+    scopes: ['openid', 'profile'],
     pkce: { required: () => true },
     allowOmittingSingleRegisteredRedirectUri: false,
     rotateRefreshToken: true,
     clockTolerance: 0,
     expiresWithSession: async () => true,
-    claims: { openid: ['sub'], email: ['email'] },
+    claims: { openid: ['sub'], email: ['email'], profile: ['name'] },
     clientDefaults: { id_token_signed_response_alg: 'ES256' },
     clientAuthMethods: ['client_secret_basic'],
     enabledJWA: {
@@ -160,7 +170,12 @@ export const createOidc = (options: OidcOptions): Oidc => {
       long: { httpOnly: true, sameSite: 'lax', path: '/' },
       short: { httpOnly: true, sameSite: 'lax', path: '/v1/portal' },
     },
-    interactions: { url: (_ctx: unknown, interaction: { uid: string }) => `/login/${interaction.uid}`, policy },
+    interactions: {
+      url: (_ctx: unknown, interaction: { uid: string; prompt?: { name?: string } }) =>
+        interaction.prompt?.name === 'create' ? `/registro/${interaction.uid}` : `/login/${interaction.uid}`,
+      policy,
+    },
+    discovery: { prompt_values_supported: ['none', 'login', 'create'] },
     features: {
       devInteractions: { enabled: false },
       registration: { enabled: false },
@@ -200,7 +215,7 @@ export const createOidc = (options: OidcOptions): Oidc => {
       Grant: (ctx: any) => remainingAbsolute(ctx?.oidc?.session?.loginTs, SESSION_ABSOLUTE_S),
       AuthorizationCode: (ctx: any) => remainingAbsolute(ctx?.oidc?.session?.loginTs, CODE_TTL_S),
       IdToken: ACCESS_TOKEN_TTL_S,
-      Interaction: 600,
+      Interaction: 1800,
     },
   });
   provider.proxy = true; // detrás del reverse proxy de AUT-4 (T10)
@@ -228,15 +243,21 @@ export const createOidc = (options: OidcOptions): Oidc => {
       try {
         const details = await provider.interactionDetails(req, res);
         const clientId = details?.params?.client_id;
+        const prompt = details?.prompt?.name === 'create' ? 'create' : 'login';
         return typeof details?.uid === 'string' && typeof clientId === 'string'
-          ? { uid: details.uid, clientId }
+          ? { uid: details.uid, clientId, prompt }
           : undefined;
       } catch {
         return undefined;
       }
     },
     async finishLogin(req, res, userId) {
-      return toPath(await provider.interactionResult(req, res, { login: { accountId: userId, remember: true } }));
+      const details = await provider.interactionDetails(req, res).catch(() => undefined);
+      const result =
+        details?.prompt?.name === 'create'
+          ? { login: { accountId: userId, remember: true }, create: {} }
+          : { login: { accountId: userId, remember: true } };
+      return toPath(await provider.interactionResult(req, res, result));
     },
     async denyInteraction(req, res, error) {
       return toPath(

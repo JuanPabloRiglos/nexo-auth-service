@@ -3,6 +3,8 @@ import middie from '@fastify/middie';
 
 import { createAuthenticator } from './identity/authenticate.ts';
 import { createHashLimiter } from './identity/hash-limiter.ts';
+import type { Mailer } from './mail/mailer.ts';
+import { createSmtpMailer } from './mail/smtp-mailer.ts';
 import { ipKey } from './security/client-ip.ts';
 import { createFloodLimiter } from './security/flood-limit.ts';
 import { createOidc, type OidcTestHooks } from './oidc/index.ts';
@@ -15,6 +17,8 @@ import {
 import { createLifecycle, registerHealthRoutes, type Lifecycle } from './observability/health.ts';
 import { registerPortalRoutes, sendError, sendRateLimited } from './portal/routes.ts';
 import type { AuthConfig } from './shared/config.ts';
+import { registerSignupRoutes } from './signup/routes.ts';
+import { createSignupService } from './signup/service.ts';
 import { createPool, describeDbError, type Db } from './shared/db.ts';
 import { generateRequestId } from './shared/request-id.ts';
 
@@ -24,6 +28,8 @@ export type AppDeps = {
   logStream?: LogStream;
   // Inyectable para tests; por defecto un Pool nuevo creado desde la config.
   db?: Db;
+  // Inyectable para tests; por defecto el adaptador SMTP con la config.
+  mailer?: Mailer;
   // Solo tests: hooks del adapter/provider (Q6, Q9) y placeholder del secreto de los clients.
   oidc?: { hooks?: OidcTestHooks; clientSecretPlaceholder?: string };
 };
@@ -32,6 +38,7 @@ declare module 'fastify' {
   interface FastifyInstance {
     lifecycle: Lifecycle;
     db: Db;
+    mailer: Mailer;
   }
 }
 
@@ -116,6 +123,8 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
 
   const lifecycle = createLifecycle();
   app.decorate('lifecycle', lifecycle);
+  const mailer = deps.mailer ?? createSmtpMailer({ url: config.mail.smtpUrl, from: config.mail.from });
+  app.decorate('mailer', mailer);
   registerHealthRoutes(app, lifecycle, db);
 
   const oidc = createOidc({
@@ -125,12 +134,17 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
     ...(deps.oidc?.hooks ? { hooks: deps.oidc.hooks } : {}),
     ...(deps.oidc?.clientSecretPlaceholder ? { clientSecretPlaceholder: deps.oidc.clientSecretPlaceholder } : {}),
   });
+  const hashLimiter = createHashLimiter(config.hash);
   registerPortalRoutes(app, {
     db,
     oidc,
-    authenticate: createAuthenticator(db, createHashLimiter(config.hash)),
+    authenticate: createAuthenticator(db, hashLimiter),
     issuerOrigin: new URL(config.oidc.issuer).origin,
     login: config.login,
+  });
+  registerSignupRoutes(app, {
+    db, oidc, config,
+    service: createSignupService({ db, mailer, hashLimiter, codeKey: config.signupCodeKey, clock: () => new Date() }),
   });
 
   // `app.use` existe cuando middie terminó de cargar (registro diferido de Fastify).

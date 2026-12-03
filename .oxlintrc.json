@@ -1,18 +1,25 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript"],
+  "plugins": [
+    "typescript"
+  ],
   "rules": {
     "typescript/no-floating-promises": "error",
     "no-restricted-imports": [
       "error",
       {
         "patterns": [
-          "oidc-provider/**"
+          "oidc-provider/**",
+          "nodemailer/**"
         ],
         "paths": [
           {
             "name": "oidc-provider",
             "message": "oidc-provider solo se importa desde src/oidc/ (AUT-6, T1)."
+          },
+          {
+            "name": "nodemailer",
+            "message": "nodemailer solo se importa desde src/mail/smtp-mailer.ts (AUT-14, D2)."
           }
         ]
       }
@@ -20,13 +27,58 @@
   },
   "overrides": [
     {
-      "files": ["ops/**/*.test.ts"],
-      "rules": { "typescript/no-floating-promises": "off" }
+      "files": [
+        "ops/**/*.test.ts"
+      ],
+      "rules": {
+        "typescript/no-floating-promises": "off"
+      }
     },
     {
-      "files": ["src/oidc/**"],
-      "rules": { "no-restricted-imports": "off" }
+      "files": [
+        "src/oidc/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              "nodemailer/**"
+            ],
+            "paths": [
+              {
+                "name": "nodemailer",
+                "message": "nodemailer solo se importa desde src/mail/smtp-mailer.ts (AUT-14, D2)."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/mail/smtp-mailer.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              "oidc-provider/**"
+            ],
+            "paths": [
+              {
+                "name": "oidc-provider",
+                "message": "oidc-provider solo se importa desde src/oidc/ (AUT-6, T1)."
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
-  "ignorePatterns": ["spikes/**", "node_modules/**"]
+  "ignorePatterns": [
+    "spikes/**",
+    "node_modules/**"
+  ]
 }

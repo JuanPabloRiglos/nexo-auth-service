@@ -13,6 +13,22 @@ const exampleDatabaseUrl = (): string => {
   return line.slice('DATABASE_URL='.length).trim();
 };
 
+it('AUT-15-AC1: valida defaults y configuración de los frenos de registro', () => {
+  const defaults = loadConfig({ ...BASE_ENV });
+  expect(defaults).toMatchObject({ ok: true, config: { signup: {
+    ipLimit: 20, emailLimit: 3, verifyIpLimit: 30, verifyEmailLimit: 10, windowS: 900,
+  } } });
+  expect(loadConfig({ ...BASE_ENV, SIGNUP_VERIFY_EMAIL_LIMIT: '2', SIGNUP_WINDOW_S: '60' }))
+    .toMatchObject({ ok: true, config: { signup: { verifyEmailLimit: 2, windowS: 60 } } });
+  for (const name of ['SIGNUP_IP_LIMIT', 'SIGNUP_EMAIL_LIMIT', 'SIGNUP_VERIFY_IP_LIMIT',
+    'SIGNUP_VERIFY_EMAIL_LIMIT', 'SIGNUP_WINDOW_S']) {
+    expect(failed({ ...BASE_ENV, [name]: '0' })).toContainEqual(expect.objectContaining({ path: `/${name}` }));
+  }
+  expect(failed({ ...BASE_ENV, SIGNUP_WINDOW_S: '901' })).toContainEqual(
+    expect.objectContaining({ path: '/SIGNUP_WINDOW_S' }),
+  );
+});
+
 const failed = (env: Record<string, string | undefined>) => {
   const result = loadConfig(env);
   if (result.ok) throw new Error('se esperaba un error de config');
@@ -95,8 +111,12 @@ describe('loadConfig', () => {
       login: { emailLimit: 5, ipLimit: 30, windowS: 900 },
       hash: { concurrency: 3, queue: 16 },
       requestLimitPerMin: 300,
+      mail: { smtpUrl: VALID.MAIL_SMTP_URL, from: VALID.MAIL_FROM },
+      signupCodeKey: VALID.SIGNUP_CODE_KEY,
+      signup: { ipLimit: 20, emailLimit: 3, verifyIpLimit: 30, verifyEmailLimit: 10, windowS: 900 },
     });
     expect(Object.isFrozen(result.config)).toBe(true);
+    expect(Object.isFrozen(result.config.signup)).toBe(true);
   });
 
   it('AUT-1-AC2: valores explícitos pisan los defaults', () => {
@@ -153,5 +173,40 @@ describe('loadConfig: límites de login y de hash (AUT-8)', () => {
     expect(errors.map((e) => e.path)).toContain('/LOGIN_WINDOW_S');
     expect(JSON.stringify(errors)).not.toContain('901');
     expect(failed({ ...VALID, HASH_QUEUE: '-1' }).map((e) => e.path)).toContain('/HASH_QUEUE');
+  });
+});
+
+describe('loadConfig: mail y SIGNUP_CODE_KEY (AUT-14)', () => {
+  it.each(['MAIL_SMTP_URL', 'MAIL_FROM', 'SIGNUP_CODE_KEY'])(
+    'AUT-14-AC1: falta %s o está vacío -> error nombrando el campo',
+    (key) => {
+      expect(failed({ ...VALID, [key]: undefined }).map((e) => e.path)).toContain(`/${key}`);
+      expect(failed({ ...VALID, [key]: '' }).map((e) => e.path)).toContain(`/${key}`);
+    },
+  );
+
+  it('AUT-14-AC1: MAIL_SMTP_URL con http:// o malformada se rechaza sin filtrar el valor', () => {
+    for (const bad of ['http://127.0.0.1:1025', 'https://mail.example.com', 'S3CRET-SMTP-VAL']) {
+      const errors = failed({ ...VALID, MAIL_SMTP_URL: bad });
+      expect(errors.map((e) => e.path)).toContain('/MAIL_SMTP_URL');
+      expect(JSON.stringify(errors)).not.toContain(bad);
+    }
+    expect(loadConfig({ ...VALID, MAIL_SMTP_URL: 'smtps://user:pass@smtp.example.com:465' }).ok).toBe(true);
+  });
+
+  it('AUT-14-AC1: MAIL_FROM fuera de 3..254 o con caracteres de control se rechaza sin el valor', () => {
+    for (const bad of ['ab', 'a'.repeat(255), 'Nexo\nBcc: x@y.com', 'Nexo\r<a@b.c>', 'Nexo\x00<a@b.c>', 'Nexo\x7f<a@b.c>']) {
+      const errors = failed({ ...VALID, MAIL_FROM: bad });
+      expect(errors.map((e) => e.path)).toContain('/MAIL_FROM');
+      expect(JSON.stringify(errors)).not.toContain(bad);
+    }
+  });
+
+  it('AUT-14-AC1: SIGNUP_CODE_KEY corta o no-base64url se rechaza sin filtrar el valor', () => {
+    for (const bad of ['a'.repeat(42), `${'a'.repeat(42)}=`, 'a'.repeat(42) + '!']) {
+      const errors = failed({ ...VALID, SIGNUP_CODE_KEY: bad });
+      expect(errors.map((e) => e.path)).toContain('/SIGNUP_CODE_KEY');
+      expect(JSON.stringify(errors)).not.toContain(bad);
+    }
   });
 });

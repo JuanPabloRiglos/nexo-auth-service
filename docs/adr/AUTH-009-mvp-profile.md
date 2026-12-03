@@ -48,3 +48,5 @@ No define esquema final, parámetros criptográficos exactos de firma/hash, prov
 - [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html), [OIDC Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html).
 - [NEXO-MVP-001](../../../nexo-architecture/docs/specs/active/NEXO-MVP-001-portfolio.md).
 
+> **Nota (2026-12-03):** Decisión 2 reemplazada en parte por [AUTH-010](./AUTH-010-open-signup-from-app.md).
+

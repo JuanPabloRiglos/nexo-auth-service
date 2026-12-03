@@ -58,9 +58,9 @@ const seedInTransaction = async (
 
   // Application (clave: tenant + slug).
   const app = await client.query<{ id: string }>(
-    `INSERT INTO applications (tenant_id, slug, name) VALUES ($1, $2, $3)
+    `INSERT INTO applications (tenant_id, slug, name, self_signup) VALUES ($1, $2, $3, $4)
      ON CONFLICT (tenant_id, slug) DO NOTHING RETURNING id`,
-    [seed.tenantId, seed.appSlug, seed.appName],
+    [seed.tenantId, seed.appSlug, seed.appName, seed.selfSignup],
   );
   let applicationId = app.rows[0]?.id;
   summary.application = applicationId ? 'created' : 'existing';
@@ -70,6 +70,7 @@ const seedInTransaction = async (
       [seed.tenantId, seed.appSlug],
     );
     applicationId = found.rows[0]?.id as string;
+    await client.query('UPDATE applications SET self_signup = $1 WHERE id = $2', [seed.selfSignup, applicationId]);
   }
   // T3: audiencia de los access tokens de este client (no es secreto) para BRU-25.
   summary.resource = `urn:nexo:app:${applicationId}`;

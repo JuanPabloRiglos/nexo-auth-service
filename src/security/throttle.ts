@@ -25,7 +25,13 @@ export const gcra = (tatMs: number | undefined, nowMs: number, limit: number, wi
   return { allowed: false, retryAfterS: Math.max(1, retryAfterS), tat: capped };
 };
 
-export type ThrottleScope = 'login_email' | 'login_ip';
+export type ThrottleScope =
+  | 'login_email'
+  | 'login_ip'
+  | 'signup_email'
+  | 'signup_ip'
+  | 'signup_verify_ip'
+  | 'signup_verify_email';
 export type ThrottleDecision = { allowed: true } | { allowed: false; retryAfterS: number };
 
 const INTERVAL = (param: string): string => `make_interval(secs => ${param}::double precision)`;

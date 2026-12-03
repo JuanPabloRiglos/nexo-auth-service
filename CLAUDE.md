@@ -16,6 +16,15 @@ repo son la verdad técnica.
   accesos, OAuth clients) y un seed de desarrollo: `pnpm db:seed` (variables `SEED_*` en
   `.env.example`; solo dev/test contra una base local; el secreto del client sale una vez por
   stdout). Sin `.env`, exportar las variables y correr `node src/cli/seed-dev.ts`.
+- Desde AUT-14 está la base de registro abierto: migración `signup` (`applications.self_signup`,
+  `users.display_name`, `signup_challenges`), puerto `Mailer` (`src/mail/`, `nodemailer` solo en
+  `src/mail/smtp-mailer.ts`), Mailpit en `docker-compose.yml` (`127.0.0.1:1025`/`8025`), config
+  obligatoria `MAIL_SMTP_URL`, `MAIL_FROM` y `SIGNUP_CODE_KEY` (`pnpm keys:dev`), `prompt=create`
+  en `/oidc` (interacción a `/registro/<uid>`, `ttl.Interaction` 1800) y `mode`/`signupAllowed`
+  en `GET /v1/portal/interactions/:id`. `SEED_APP_SELF_SIGNUP` (default `true`) en el seed.
+- Desde AUT-15, `POST /v1/portal/signups`, `/verify` y `/complete` crean cuentas o vinculan la app a una cuenta
+  existente desde una interacción válida. El adaptador SMTP intenta el envío después de persistir el desafío. Los
+  frenos se configuran con `SIGNUP_*`, el hash comparte el límite del login y el ID token incluye `name` con `profile`.
 - **El pipeline del kit (`.claude/pipeline.json`, hooks) se arma después del MVP.** Hasta
   entonces no hay pre-commit que proteja `main`: los agentes no commitean y nunca trabajan
   sobre `main`; commitea Juan. Los issues viven en `docs/issues/`.

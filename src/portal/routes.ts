@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { Type } from 'typebox';
 
-import { authorizeClient, findApplicationName } from '../access/authorize-client.ts';
+import { authorizeClient, findApplicationSignupInfo } from '../access/authorize-client.ts';
 import { recordAuditEvent } from '../audit/audit-events.ts';
 import type { Authenticator } from '../identity/authenticate.ts';
 import { auditEmailHash, emailDigest } from '../identity/email.ts';
@@ -37,11 +37,21 @@ export const sendError = (
   type: ErrorType | 'not_found',
   code: string,
   message: string,
+  details?: readonly { field: string; code: string; attemptsLeft?: number }[],
 ): FastifyReply =>
   reply
     .code(status)
     .header('cache-control', 'no-store')
-    .send({ error: { type, code, message, requestId: request.id } });
+    .send({ error: { type, code, message, requestId: request.id, ...(details ? { details } : {}) } });
+
+// Origin estricto antes de leer el body en las mutaciones del Portal.
+export const requirePortalOrigin = (issuerOrigin: string) =>
+  async (request: FastifyRequest, reply: FastifyReply) => {
+    if (request.headers.origin !== issuerOrigin) {
+      return sendError(request, reply, 403, 'authorization_error', 'ACCESS_DENIED', 'Access denied');
+    }
+    return undefined;
+  };
 
 export type PortalDeps = {
   db: Db;
@@ -52,7 +62,7 @@ export type PortalDeps = {
 };
 
 // Espera sugerida cuando la cola de hashes está llena (D7).
-const HASH_QUEUE_RETRY_AFTER_S = 5;
+export const HASH_QUEUE_RETRY_AFTER_S = 5;
 
 const InteractionParams = Type.Object({ interactionId: Type.String({ minLength: 1, maxLength: 128 }) });
 
@@ -77,22 +87,24 @@ export const registerPortalRoutes = (app: FastifyInstance, deps: PortalDeps): vo
     if (!interaction || interaction.uid !== interactionId) {
       return sendError(request, reply, 404, 'not_found', 'NOT_FOUND', 'Not found');
     }
-    const clientName = await findApplicationName(db, interaction.clientId);
-    if (clientName === undefined) return sendError(request, reply, 404, 'not_found', 'NOT_FOUND', 'Not found');
-    return reply.header('cache-control', 'no-store').send({ data: { interactionId: interaction.uid, clientName, mode: 'login' } });
+    const appInfo = await findApplicationSignupInfo(db, interaction.clientId);
+    if (appInfo === undefined) return sendError(request, reply, 404, 'not_found', 'NOT_FOUND', 'Not found');
+    const mode = interaction.prompt === 'create' ? 'signup' : 'login';
+    return reply.header('cache-control', 'no-store').send({
+      data: {
+        interactionId: interaction.uid,
+        clientName: appInfo.name,
+        mode,
+        signupAllowed: appInfo.selfSignup,
+      },
+    });
   });
 
   app.post(
     '/v1/portal/sessions',
     {
       schema: { body: SessionBody },
-      // Origin estricto antes de leer el body (T13): si falta o difiere, 403.
-      onRequest: async (request, reply) => {
-        if (request.headers.origin !== issuerOrigin) {
-          return sendError(request, reply, 403, 'authorization_error', 'ACCESS_DENIED', 'Access denied');
-        }
-        return undefined;
-      },
+      onRequest: requirePortalOrigin(issuerOrigin),
       // D3/D5: IP primero y después email, ANTES de cualquier hash y de buscar la interacción
       // (un intento que luego da 404 también gastó sus tokens). Si la IP rechaza no se toca el
       // email. Un error de la base propaga a 500: falla cerrado.

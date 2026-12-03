@@ -2,7 +2,13 @@ import type { Queryable } from '../access/authorize-client.ts';
 
 // Auditoría append-only (D8 de AUT-8). La metadata nunca lleva password, email en claro, cookie
 // ni interactionId; el llamador arma solo claves de la allowlist de abajo.
-export type AuditAction = 'auth.login.succeeded' | 'auth.login.failed';
+export type AuditAction =
+  | 'auth.login.succeeded'
+  | 'auth.login.failed'
+  | 'auth.signup.code_requested'
+  | 'auth.signup.code_failed'
+  | 'auth.signup.account_created'
+  | 'auth.signup.app_linked';
 
 export type AuditEvent = {
   action: AuditAction;
@@ -13,8 +19,17 @@ export type AuditEvent = {
   metadata: {
     emailHash: string | null;
     clientId: string;
-    reason?: 'unknown_email' | 'bad_password' | 'suspended' | 'no_credential';
+    reason?:
+      | 'unknown_email'
+      | 'bad_password'
+      | 'suspended'
+      | 'no_credential'
+      | 'mismatch'
+      | 'expired'
+      | 'exhausted';
     access?: 'granted' | 'denied';
+    addedAccess?: boolean;
+    accountExists?: boolean;
   };
 };
 
