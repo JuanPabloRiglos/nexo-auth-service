@@ -1,6 +1,7 @@
 import { Ajv } from 'ajv';
 import { Type } from 'typebox';
 
+import { parseHomeUrl } from '../access/home-url.ts';
 import { normalizeEmail } from '../identity/email.ts';
 import type { ConfigError, Env } from '../shared/config.ts';
 
@@ -12,6 +13,7 @@ export type SeedConfig = Readonly<{
   appSlug: string;
   appName: string;
   selfSignup: boolean;
+  homeUrl: string | null;
   clientId: string;
   redirectUris: readonly string[];
   userEmail: string;
@@ -30,6 +32,8 @@ const SeedEnvSchema = Type.Object({
   SEED_APP_SLUG: Type.String({ pattern: '^[a-z0-9][a-z0-9-]*$' }),
   SEED_APP_NAME: Type.String({ minLength: 1 }),
   SEED_APP_SELF_SIGNUP: Type.Optional(Type.Enum(['true', 'false'], { default: 'true' })),
+  // AUT-7 D4: opcional. Ausente = origen de la primera redirect URI; vacía = NULL.
+  SEED_APP_HOME_URL: Type.Optional(Type.String()),
   SEED_CLIENT_ID: Type.String({ pattern: '^[A-Za-z0-9._~-]+$' }),
   SEED_CLIENT_REDIRECT_URIS: Type.String({ minLength: 1 }),
   SEED_USER_EMAIL: Type.String({ minLength: 1 }),
@@ -84,6 +88,21 @@ export const loadSeedConfig = (env: Env): LoadSeedConfigResult => {
     }
   }
 
+  // AUT-7 D4: ausente -> origen de la primera redirect URI (ya validada); vacía -> NULL.
+  let homeUrl: string | null = null;
+  if (input.SEED_APP_HOME_URL === undefined) {
+    const first = redirectUris[0];
+    if (first !== undefined && checkRedirectUri(first)) homeUrl = parseHomeUrl(`${new URL(first).origin}/`);
+  } else if (input.SEED_APP_HOME_URL !== '') {
+    homeUrl = parseHomeUrl(input.SEED_APP_HOME_URL);
+    if (homeUrl === null) {
+      errors.push({
+        path: '/SEED_APP_HOME_URL',
+        reason: 'must be an https URL (or http on localhost) without credentials, fragment or whitespace, up to 2048 chars',
+      });
+    }
+  }
+
   const userEmail = normalizeEmail(input.SEED_USER_EMAIL ?? '');
   if (input.SEED_USER_EMAIL !== undefined && input.SEED_USER_EMAIL !== '' && !userEmail.includes('@')) {
     errors.push({ path: '/SEED_USER_EMAIL', reason: 'must be an email address' });
@@ -99,6 +118,7 @@ export const loadSeedConfig = (env: Env): LoadSeedConfigResult => {
       appSlug: input.SEED_APP_SLUG as string,
       appName: input.SEED_APP_NAME as string,
       selfSignup: input.SEED_APP_SELF_SIGNUP === 'true',
+      homeUrl,
       clientId: input.SEED_CLIENT_ID as string,
       redirectUris: Object.freeze([...new Set(redirectUris)]),
       userEmail,

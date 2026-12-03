@@ -3,6 +3,7 @@
 ## Sin publicar
 
 ### ✨ Nuevo
+- AUT-7: sin acceso a la app, no se entra, y el Portal lo puede mostrar. `POST /v1/portal/sessions` responde `{data:{access:"granted",continuation}}` o, con credenciales correctas pero sin acceso (membresía, access, app o tenant no activos), `{data:{access:"denied"}}` sin `continuation`: la interacción no se resuelve ni se crea sesión central (antes devolvía una `continuation` que terminaba en `error=access_denied`). El registro (AUT-15) no cambia. `GET /v1/portal/interactions/:id` suma `homeUrl` (`applications.home_url` revalidada por `parseHomeUrl`, o `null`). Migración nueva `application-home-url` (columna nullable y CHECK `applications_home_url_check`). Seed: `SEED_APP_HOME_URL` (default: origen de la primera redirect URI; vacía = sin URL), reconciliada en corridas siguientes. Sin dependencias nuevas. Orden de merge con el Portal: AUT-7, AUP-4, AUP-5.
 - AUT-15: registro por código de email desde una interacción OIDC. `POST /v1/portal/signups`, `/verify` y `/complete`
   emiten el desafío, verifican el código y crean una cuenta nueva o vinculan una existente a la app. El alta y el vínculo
   son transaccionales. Los frenos `SIGNUP_*` usan GCRA, el reenvío de 60 s solo aplica al mismo email y `profile`

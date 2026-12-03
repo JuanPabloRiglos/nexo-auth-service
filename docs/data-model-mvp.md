@@ -11,7 +11,7 @@
 | `credentials` | `id`, `user_id`, `kind`, `secret_hash`, `created_at`, `changed_at`, `disabled_at` | FK user; `kind=password`; máximo una credential password activa por user; hash no recuperable |
 | `tenants` | `id`, `name`, `status`, `security_version`, timestamps | PK; status acotado; CAS version |
 | `memberships` | `id`, `tenant_id`, `user_id`, `status`, `security_version`, timestamps | FK; UNIQUE (`tenant_id`,`user_id`); índices por tenant/status y user/status; CAS version |
-| `applications` | `id`, `tenant_id`, `name`, `status`, `self_signup` (`false` por defecto), `security_version` | FK tenant; UNIQUE tenant+slug; índice tenant/status; `self_signup` habilita registro abierto (AUT-14); CAS version |
+| `applications` | `id`, `tenant_id`, `name`, `status`, `self_signup` (`false` por defecto), `home_url` (nullable), `security_version` | FK tenant; UNIQUE tenant+slug; índice tenant/status; `self_signup` habilita registro abierto (AUT-14); `home_url` es la portada pública de la app para "Volver a {App}" (AUT-7): CHECK `applications_home_url_check` (<= 2048, `^https?://` sin espacios) y regla fina en `src/access/home-url.ts`; CAS version |
 | `oauth_clients` | `id`, `application_id`, `client_id`, `client_type`, `secret_hash`/referencia secreta, `status` | UNIQUE client_id; FK application; secrets de cliente no legibles; nunca guardar secret en claro |
 | `oauth_redirect_uris` | `client_id`, `redirect_uri` | FK client; UNIQUE client+URI; comparación exacta; no wildcard en MVP |
 | `application_accesses` | `id`, `tenant_id`, `membership_id`, `application_id`, `status`, `security_version`, timestamps | FK compuesto que fuerza mismo Tenant; UNIQUE membership+application; índices tenant/app y membership/status; CAS version |

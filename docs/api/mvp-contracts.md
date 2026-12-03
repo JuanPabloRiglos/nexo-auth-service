@@ -33,7 +33,7 @@ redirige a `/registro/<uid>` para iniciar esa interacción. Discovery en `/oidc/
 | Aceptar invitación NEW/EXISTING | `POST /v1/invitations/accept` | Portador link; EXISTING además password actual | NEW crea Credential; EXISTING añade acceso sin sesión/tokens; 200 |
 | Reenviar invitación | `POST /v1/tenants/{tenantId}/invitations/{invitationId}/resend` | operador/admin scoped | Rotación + envío post-commit; 202 |
 | OIDC interaction status | `GET /v1/portal/interactions/{interactionId}` | Cookie central de Auth | Contexto mínimo de interacción válida; 200/404 genérico |
-| Continuar login OIDC | `POST /v1/portal/sessions` | Cookie central + interactionId | No es login OAuth alternativo; autentica dentro de interacción; 200 continuation opaca |
+| Continuar login OIDC | `POST /v1/portal/sessions` | Cookie central + interactionId | No es login OAuth alternativo; autentica dentro de interacción; 200 con `access`; `continuation` opaca solo si es `granted` |
 | Registro abierto | `POST /v1/portal/signups`, `POST /v1/portal/signups/verify`, `POST /v1/portal/signups/complete` | Cookie `_interaction` + interactionId | Solicita código, verifica y vincula la cuenta o completa el alta |
 | Estado sesión central | `GET /v1/portal/session` | Cookie host-only de Auth | Perfil mínimo, nunca tokens; 200/401 |
 | Logout central | `DELETE /v1/portal/session` | Cookie host-only + CSRF | Revoca session/grants/refresh atómicamente; 204 |
@@ -65,8 +65,8 @@ Todos los campos de ejemplo son propuestas del contrato NEXO, no extensiones al 
 | `POST /v1/invitations/context` | `token` | `{data:{mode:"NEW"\|"EXISTING",maskedEmail,tenantName,applications[]}}`; 200; no consume; no-store |
 | `POST /v1/invitations/accept` | NEW: `token`, `newPassword`, `passwordConfirmation`; EXISTING: `token`, `currentPassword` | `{data:{accepted:true}}`; 200, sin sesión/tokens; rechaza campos de credencial de la otra rama |
 | `POST .../invitations/{id}/resend` | `Idempotency-Key` | `{data:{invitationId,deliveryStatus}}`; 202 |
-| `GET /v1/portal/interactions/{interactionId}` | cookie central Auth | `{data:{interactionId,clientName,mode,signupAllowed}}`; 200 (`mode`: `"login"` \| `"signup"` con `prompt=create`; `signupAllowed`: `self_signup` y app+tenant `active`) |
-| `POST /v1/portal/sessions` | `interactionId`, `email`, `password` | `{data:{continuation}}`; 200; response no token/cookie de app |
+| `GET /v1/portal/interactions/{interactionId}` | cookie central Auth | `{data:{interactionId,clientName,mode,signupAllowed,homeUrl}}`; 200 (`mode`: `"login"` \| `"signup"` con `prompt=create`; `signupAllowed`: `self_signup` y app+tenant `active`; `homeUrl`: `applications.home_url` revalidada (https, o http solo a localhost, sin credenciales ni fragment) o `null`, nunca derivada del request, AUT-7) |
+| `POST /v1/portal/sessions` | `interactionId`, `email`, `password` | `{data:{access:"granted",continuation}}` o `{data:{access:"denied"}}` (credenciales correctas sin acceso a la app: sin `continuation`, la interacción queda sin resolver y no se crea sesión central; AUT-7); 200; response no token/cookie de app |
 | `POST /v1/portal/signups` | `interactionId`, `email` | `{data:{expiresInS:600,resendAfterS:60}}`; 202; igual para emails nuevos y existentes |
 | `POST /v1/portal/signups/verify` | `interactionId`, `code` (exactamente seis dígitos) | `{data:{next:"profile"}}` para email nuevo o `{data:{next:"continue",continuation,account:{access,addedApp,otherApps}}}` para cuenta existente; 200 |
 | `POST /v1/portal/signups/complete` | `interactionId`, `name`, `password` | `{data:{continuation}}`; 200 |

@@ -279,4 +279,26 @@ describe('seed de desarrollo', () => {
     const second = await admin.query<{ self_signup: boolean }>('SELECT self_signup FROM applications');
     expect(second.rows[0]?.self_signup).toBe(false);
   });
+
+  it('AUT-7-AC1: el seed carga home_url (default: origen de la redirect URI) y la reconcilia', async () => {
+    const homeUrl = async () =>
+      (await admin.query<{ home_url: string | null }>('SELECT home_url FROM applications')).rows[0]?.home_url;
+
+    expect((await seed()).code).toBe(0);
+    expect(await homeUrl()).toBe('http://localhost:5173/');
+
+    expect((await seed([], seedEnv({ SEED_APP_HOME_URL: 'https://brujula.example.com/' }))).code).toBe(0);
+    expect(await homeUrl()).toBe('https://brujula.example.com/');
+
+    expect((await seed([], seedEnv({ SEED_APP_HOME_URL: '' }))).code).toBe(0);
+    expect(await homeUrl()).toBeNull();
+  });
+
+  it('AUT-7-AC1: un SEED_APP_HOME_URL inválido sale con 1 sin tocar la base ni imprimir el valor', async () => {
+    const r = await seed([], seedEnv({ SEED_APP_HOME_URL: 'javascript:alert(1)' }));
+    expect(r.code).toBe(1);
+    expect(r.logs).toContain('SEED_APP_HOME_URL');
+    expect(r.logs).not.toContain('alert');
+    expect((await counts()).applications).toBe(0);
+  });
 });

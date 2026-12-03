@@ -90,6 +90,35 @@ describe('loadSeedConfig', () => {
     expect(bad.map((e) => e.path)).toContain('/SEED_APP_SELF_SIGNUP');
     expect(JSON.stringify(bad)).not.toContain('maybe');
   });
+
+  it('AUT-7-AC1: SEED_APP_HOME_URL default es el origen de la primera redirect URI', () => {
+    const r = loadSeedConfig(VALID);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.config.homeUrl).toBe('http://localhost:5173/');
+    const other = loadSeedConfig({
+      ...VALID,
+      SEED_CLIENT_REDIRECT_URIS: 'https://app.example.com:8443/cb,http://localhost:5173/x',
+    });
+    expect(other.ok).toBe(true);
+    if (other.ok) expect(other.config.homeUrl).toBe('https://app.example.com:8443/');
+  });
+
+  it('AUT-7-AC1: SEED_APP_HOME_URL explícita se normaliza y vacía da null', () => {
+    const set = loadSeedConfig({ ...VALID, SEED_APP_HOME_URL: 'HTTPS://Brujula.example.com' });
+    expect(set.ok).toBe(true);
+    if (set.ok) expect(set.config.homeUrl).toBe('https://brujula.example.com/');
+    const empty = loadSeedConfig({ ...VALID, SEED_APP_HOME_URL: '' });
+    expect(empty.ok).toBe(true);
+    if (empty.ok) expect(empty.config.homeUrl).toBeNull();
+  });
+
+  it('AUT-7-AC1: SEED_APP_HOME_URL inválida falla nombrando el campo y sin el valor', () => {
+    for (const bad of ['http://brujula.example.com/', 'javascript:alert(1)', 'https://u:p@x.com/', 'https://x.com/#a']) {
+      const errors = errorsOf({ ...VALID, SEED_APP_HOME_URL: bad });
+      expect(errors.map((e) => e.path)).toContain('/SEED_APP_HOME_URL');
+      expect(JSON.stringify(errors)).not.toContain(bad);
+    }
+  });
 });
 
 describe('guardia de runSeed', () => {

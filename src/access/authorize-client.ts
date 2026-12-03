@@ -40,16 +40,23 @@ export const authorizeClient = async (
 };
 
 export type ApplicationSignupInfo = Pick<ClientAccess, 'applicationId' | 'tenantId'> &
-  Readonly<{ name: string; selfSignup: boolean }>;
+  Readonly<{ name: string; selfSignup: boolean; homeUrl: string | null }>;
 
-// Contexto de la Application de un client para la interacción (`clientName` y `signupAllowed`).
+// Contexto de la Application de un client para la interacción (`clientName`, `signupAllowed` y `homeUrl`).
+// `homeUrl` sale CRUDO de la columna: quien lo expone lo pasa por `parseHomeUrl` (AUT-7 D3/D5).
 export const findApplicationSignupInfo = async (
   db: Queryable,
   clientId: string,
   lock = false,
 ): Promise<ApplicationSignupInfo | undefined> => {
-  const { rows } = await db.query<{ name: string; self_signup: boolean; application_id: string; tenant_id: string }>(
-    `SELECT a.name, a.id AS application_id, t.id AS tenant_id,
+  const { rows } = await db.query<{
+    name: string;
+    self_signup: boolean;
+    application_id: string;
+    tenant_id: string;
+    home_url: string | null;
+  }>(
+    `SELECT a.name, a.id AS application_id, t.id AS tenant_id, a.home_url,
             (a.self_signup AND a.status = 'active' AND t.status = 'active' AND c.status = 'active') AS self_signup
        FROM oauth_clients c
        JOIN applications a ON a.id = c.application_id
@@ -60,6 +67,6 @@ export const findApplicationSignupInfo = async (
   );
   const row = rows[0];
   if (!row) return undefined;
-  return { name: row.name, selfSignup: row.self_signup,
+  return { name: row.name, selfSignup: row.self_signup, homeUrl: row.home_url,
     applicationId: row.application_id, tenantId: row.tenant_id };
 };
