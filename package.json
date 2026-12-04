@@ -20,6 +20,8 @@
     "proxy:smoke": "node ops/local-proxy/smoke.ts",
     "keys:dev": "node src/cli/dev-keys.ts",
     "db:seed": "node --env-file=.env src/cli/seed-dev.ts",
+    "user:suspend": "node --env-file=.env src/cli/user-status.ts suspend",
+    "user:reactivate": "node --env-file=.env src/cli/user-status.ts reactivate",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
     "db:migrate": "node --env-file=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js up --migrations-dir migrations --migration-file-language sql",

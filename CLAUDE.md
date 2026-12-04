@@ -37,6 +37,7 @@ repo son la verdad técnica.
 - Desde AUT-16, el canje del code devuelve `refresh_token` (rotación en cada uso, sin `offline_access`, tope de 8 h; reuse revoca la
   familia y audita `auth.refresh.reuse_detected`; cualquier falla es `400 invalid_grant`). Contrato en `docs/api/mvp-contracts.md`.
 - Desde AUT-19, `POST /v1/portal/interactions/:id/switch-account` ("Entrar con otra cuenta") cierra la sesión central de la interacción (`endCentralSession` con `reason: 'switch_account'`), destruye la interacción y devuelve la `continuation` `/oidc/auth?<params>&prompt=login`; `GET /v1/portal/interactions/:id` suma `sessionExpired`. Contrato en `docs/api/mvp-contracts.md` ("Otra cuenta").
+- Desde AUT-18, `pnpm user:suspend <email>` / `pnpm user:reactivate <email>` (`src/cli/user-status.ts`, lógica en `src/identity/user-status.ts`) suspenden o reactivan a una persona; suspender borra todo lo suyo de `oidc_payloads` (columna `account_id`) y revoca sus `sso_sessions`; reactivar no revive nada.
 - **El pipeline del kit (`.claude/pipeline.json`, hooks) se arma después del MVP.** Hasta
   entonces no hay pre-commit que proteja `main`: los agentes no commitean y nunca trabajan
   sobre `main`; commitea Juan. Los issues viven en `docs/issues/`.

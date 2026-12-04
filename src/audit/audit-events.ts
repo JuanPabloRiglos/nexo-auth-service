@@ -23,7 +23,9 @@ export type AuditEvent = {
   ip: string | null;
   metadata: {
     emailHash?: string | null;
-    clientId: string | null;
+    // AUT-18 D5: opcional (la suspensión por CLI no tiene client).
+    clientId?: string | null;
+    targetUserId?: string;
     reason?:
       | 'unknown_email'
       | 'bad_password'
@@ -38,7 +40,7 @@ export type AuditEvent = {
     addedAccess?: boolean;
     accountExists?: boolean;
     // AUT-21 D4: camino por el que una app abierta sumó el acceso (AUT-18 suma 'cli').
-    via?: 'password' | 'sso';
+    via?: 'password' | 'sso' | 'cli';
   };
 };
 

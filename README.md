@@ -40,6 +40,13 @@ curl -i http://127.0.0.1:3100/livez    # 200, no toca la DB
 curl -i http://127.0.0.1:3100/readyz   # 200 con DB, 503 sin DB
 ```
 
+Suspender / reactivar a una persona en local (corta sesión, grants y refresh; al reactivar tiene que volver a entrar):
+
+```sh
+pnpm user:suspend persona@example.com
+pnpm user:reactivate persona@example.com
+```
+
 Para verlo junto al Portal como un solo sitio (`https://auth.localhost`) con HTTPS local: [ops/local-proxy/README.md](ops/local-proxy/README.md).
 
 Verificación: `pnpm typecheck`, `pnpm lint` y `pnpm test` (necesita `pnpm db:up`; corre los
