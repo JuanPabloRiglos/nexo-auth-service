@@ -1,7 +1,7 @@
 # AUTH-011 — Ciclo de vida de la sesión: refresh, logout central y suspensión
 
 **Estado:** PROPUESTO — redactado por el orquestador el 2026-12-04 para la épica S2 (tarjeta AUT-9), con las tres
-decisiones de Juan del 04/12 ya incorporadas (d3, d4). Pasa a ACORDADO cuando Juan apruebe AUT-16.
+decisiones de Juan del 04/12 ya incorporadas (d3, d4) y la cuarta, del mismo día (d9: "Salir" de una app es local). Pasa a ACORDADO cuando Juan apruebe AUT-16.
 **Fecha:** 2026-12-04
 **Categoría:** Seguridad, sesiones y contrato con las apps
 **Completa:** AUTH-009, decisión 6 (no la reemplaza). **Reemplaza:** la fila "Logout central `DELETE /v1/portal/session`"
@@ -63,6 +63,17 @@ Tres datos de la librería (`oidc-provider` 9.15.1) condicionan el diseño:
    recibe su callback con el mismo `state`.
 8. **Endpoint de revocación (RFC 7009) apagado.** El BFF que quiere soltar su refresh token lo borra. El logout central es
    el único camino de revocación desde las apps.
+9. **"Salir" de una app cierra solo esa app; cerrar Nexo es una elección explícita** (decisión 4 de Juan, 04/12). El
+   botón "Salir" de la app hace logout **local**: el BFF borra su sesión y sus tokens (access y refresh), y no llama a Auth. La sesión de
+   Nexo sigue abierta, así que un "Entrar" posterior en esa app (o en otra) entra sin contraseña mientras la sesión viva
+   (hasta 30 min sin uso o 8 h desde el login). Por eso la pantalla de salida **de la app** ofrece "Cerrar también en
+   todas las apps", que es el logout central de la decisión 4 (`/oidc/session/end`). Para que ese botón cierre sin la
+   confirmación de Nexo, el BFF guarda el último `id_token` **del lado del servidor** solo para esa pantalla (como máximo
+   5 min, de un solo uso) y lo manda como `id_token_hint`. La única clave de ese `id_token` es una **cookie efímera de
+   salida** que reemplaza a la de sesión (host-only, `HttpOnly`, `Secure`, `SameSite=Lax`, ≤ 5 min); nunca va en la URL.
+   "Cerrar también en todas las apps" es un **POST** con chequeo de `Origin` (o token CSRF atado a esa cookie). Sigue siendo válido porque el Grant de la app sobrevive al
+   logout local (la app sigue en `session.authorizations`). Si ya no lo tiene, el pedido va sin hint y Nexo pregunta
+   (decisión 1). Auth no cambia: el logout local no le llega.
 
 ## Consecuencias
 
@@ -72,10 +83,22 @@ Tres datos de la librería (`oidc-provider` 9.15.1) condicionan el diseño:
   `refresh_token_families` ni `refresh_tokens` de `data-model-mvp.md`. Se actualiza ese documento.
 - La detección de reuse no tiene gracia: un BFF sin singleflight desloguea a su usuario ante dos pestañas que refrescan a
   la vez. Es el costo aceptado de AC 8.
+- Con "Salir" local (d9), el refresh token que el BFF borró sigue válido en Auth hasta que termine la sesión central, aunque
+  ya nadie lo tiene. Es el costo de no prender RFC 7009 (d8). Si un BFF filtra sus tokens, el remedio es el logout central
+  o la suspensión, no el "Salir".
+- **Riesgo aceptado (d9):** durante los 5 min de la cookie de salida, un CSRF contra "Cerrar también en todas las apps"
+  cerraría la sesión de Nexo sin preguntar. Lo frena el POST con `Origin` validado; si fallara, el daño es una molestia
+  (cerrar la sesión), no acceso, igual que el riesgo del hint de AUT-20 D3.
 - La inactividad la cuenta Auth, no la app: si la app no hace refresh (porque el access token sigue vigente), esos
   minutos cuentan como inactividad.
 
 ## Alternativas consideradas
+
+- **"Salir" de una app siempre cierra Nexo (logout central directo):** descartada por Juan (04/12). La persona que toca
+  "Salir" en Brújula espera salir de Brújula, no de todas sus apps. Era la opción más segura para una compu compartida;
+  ese caso lo cubre el botón "Cerrar también en todas las apps" de d9.
+- **"Salir" solo local, sin ofrecer el cierre de Nexo:** descartada. Durante la sesión de Nexo, cualquiera que toque
+  "Entrar" en esa compu entra sin contraseña, y la persona no tiene cómo evitarlo desde la app.
 
 - **`offline_access` con `prompt=consent`:** descartada. Reintroduce la pantalla de consentimiento que sacó AUT-6 y su
   semántica (el refresh sobrevive al logout) contradice FR-08.
