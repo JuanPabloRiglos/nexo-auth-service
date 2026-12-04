@@ -303,10 +303,12 @@ export const tokenRequest = async (
   body: Record<string, string>,
   secret: string = stack.clientSecret,
   clientId: string = CLIENT_ID,
+  extraHeaders: Record<string, string> = {},
 ): Promise<{ status: number; json: any }> => {
   const res = await fetch(`${stack.issuer}/token`, {
     method: 'POST',
     headers: {
+      ...extraHeaders,
       'content-type': 'application/x-www-form-urlencoded',
       authorization: 'Basic ' + Buffer.from(`${clientId}:${secret}`).toString('base64'),
     },

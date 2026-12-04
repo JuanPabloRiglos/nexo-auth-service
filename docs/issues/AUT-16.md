@@ -163,4 +163,26 @@ sequenceDiagram
 - 2026-12-04: v2 aprobada por Fable con correcciones: N3 (D5: `prompt=create` y borde del mismo segundo), N7 (AC8
   partido en AC8 y AC9; `${kind}` en D6 y D8).
 
+- 2026-12-04: implementado (back-bd). Tests primero en rojo (13 de 13 fallaban sin `refresh_token`), después migración
+  `1796320143288_session-lifecycle-audit.sql` (D10), adapter (D6, D7), provider (D1, D2, D4, D5, D8, D9), tipo `AuditEvent` (D11)
+  y docs. `test/db/oidc-client.test.ts` actualizado (discovery con `refresh_token`). Los `migrate('down', N)` de
+  `application-home-url`, `oidc-schema`, `signup-schema` y `post-logout-uris` suben en 1 por la migración nueva.
+  Mutaciones que hicieron fallar cada AC: AC1 `grant_types` sin `refresh_token`; AC2 `rotateRefreshToken: false`; AC3
+  `revokeGrantPolicy: () => false` y listener que no escribe; AC4 `consume()` sin `AND consumed_at IS NULL`; AC5 `loadExistingGrant`
+  que devuelve `existing` sin verificar; AC6 fila ausente tratada como reuse; AC7 `touch: false` y sin `ttl.RefreshToken`; AC8 sin
+  `familyStartedAt`; AC9 `exp` calculado al firmar (sin `tDecision`).
+
 ## Desvíos respecto del issue
+- Test extra `AUT-16-D7` (afterConsume) y `test/db/session-lifecycle-audit.test.ts` para D10 (llevan el ID del AC o la decisión).
+- El listener de D8 resuelve `tenant_id` del evento desde el client (consulta `oauth_clients` -> `applications`); el issue no lo pedía.
+- Revisión (CHANGES REQUIRED, corregido): la IP del audit de reuse salía de `ctx.ip` (Koa con `proxy = true` toma el primer
+  `X-Forwarded-For`, que pone el cliente). Ahora el hook `onRequest` de `src/app.ts` copia `request.ip` de Fastify a
+  `request.raw.clientIp` y el listener usa esa. AC3 manda `X-Forwarded-For: 198.51.100.1, 203.0.113.7` y exige `203.0.113.7`
+  (con `ctx.ip` el test cae). AUT-21 D3b reutiliza ese hook.
+- Revisión: un refresh `RefreshToken` sin `iiat` numérico se rechaza en `findAccount` (falla cerrado; la librería siempre lo pone).
+- Borde aceptado: la librería llama a `findAccount` antes de mirar `consumed`, así que un reuse hace `touch` de la sesión
+  central antes de detectarse (y un refresh que después falla por scope, también). Extiende un poco la inactividad; menor.
+- Borde aceptado: el down de D10 falla con `23514` si `audit_events` ya tiene filas con las acciones nuevas (tabla append-only,
+  mismo patrón que `signup.sql`).
+- En la carrera (AC4) el hijo del ganador puede guardarse después de la revocación del perdedor y quedar como fila huérfana
+  (sin Grant): inservible (`validateGrant` falla con `invalid_grant`), la limpia AUT-13.

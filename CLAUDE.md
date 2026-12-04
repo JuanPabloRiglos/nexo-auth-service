@@ -31,6 +31,8 @@ repo son la verdad técnica.
 - Desde AUT-17, cada client tiene `oauth_post_logout_redirect_uris` (a dónde vuelve la persona tras el logout; las expone el
   `ClientStore`; seed `SEED_CLIENT_POST_LOGOUT_REDIRECT_URIS`, default el origen de la primera redirect URI con `/`) y existe
   el flag opcional `OIDC_LOGOUT_UI` (solo `library`, que es lo que hace el provider hoy; `portal` lo suma AUT-20).
+- Desde AUT-16, el canje del code devuelve `refresh_token` (rotación en cada uso, sin `offline_access`, tope de 8 h; reuse revoca la
+  familia y audita `auth.refresh.reuse_detected`; cualquier falla es `400 invalid_grant`). Contrato en `docs/api/mvp-contracts.md`.
 - **El pipeline del kit (`.claude/pipeline.json`, hooks) se arma después del MVP.** Hasta
   entonces no hay pre-commit que proteja `main`: los agentes no commitean y nunca trabajan
   sobre `main`; commitea Juan. Los issues viven en `docs/issues/`.
@@ -62,5 +64,5 @@ repo son la verdad técnica.
 - Logs: nunca headers, bodies ni query strings. La redacción de `logger.ts` es defensa en
   profundidad. No loguear errores de `pg` ni clientes enteros: usar `describeDbError`.
 - El request ID lo genera siempre el servicio (`req_` + 32 hex).
-- ADRs en `docs/adr/`, serie `AUTH-NNN` (hoy `AUTH-001` a `AUTH-009`). Antes de escribir uno,
+- ADRs en `docs/adr/`, serie `AUTH-NNN` (hoy `AUTH-001` a `AUTH-011`). Antes de escribir uno,
   verificar que el número esté libre en `main` y en las demás ramas.

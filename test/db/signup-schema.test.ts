@@ -172,7 +172,7 @@ describe('schema de signup (AUT-14)', () => {
 
   it('AUT-14-AC2: down de la migración signup vuelve atrás limpio sin filas nuevas', async () => {
     await client.query('TRUNCATE signup_challenges, login_throttle, audit_events');
-    await db.migrate('down', 4); // Primero AUT-17, AUT-7, luego el índice de AUT-15 y la migración de AUT-14.
+    await db.migrate('down', 5); // Primero AUT-16, AUT-17, AUT-7, luego el índice de AUT-15 y la migración de AUT-14.
 
     const { rows: tableRows } = await client.query<{ reg: string | null }>(
       "SELECT to_regclass('signup_challenges') AS reg",
