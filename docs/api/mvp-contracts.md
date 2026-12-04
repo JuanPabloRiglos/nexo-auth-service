@@ -13,6 +13,7 @@ APIs de administración requieren `Authorization: Bearer <access_token>` emitido
 `GET /oidc/auth` acepta `prompt=create` junto con los parámetros habituales de Authorization Code con PKCE. El provider
 redirige a `/registro/<uid>` para iniciar esa interacción. Discovery en `/oidc/.well-known/openid-configuration` publica
 `prompt_values_supported: ["none", "login", "create"]`. Combinar `create` con `none` devuelve `invalid_request`.
+Con `prompt=none`, sin sesión central válida o sin acceso a la app (y sin posibilidad de alta en una app abierta, AUT-21) el callback trae `error=login_required` (antes `interaction_required`).
 
 ## APIs propias propuestas
 
@@ -66,7 +67,7 @@ Todos los campos de ejemplo son propuestas del contrato NEXO, no extensiones al 
 | `POST /v1/invitations/accept` | NEW: `token`, `newPassword`, `passwordConfirmation`; EXISTING: `token`, `currentPassword` | `{data:{accepted:true}}`; 200, sin sesión/tokens; rechaza campos de credencial de la otra rama |
 | `POST .../invitations/{id}/resend` | `Idempotency-Key` | `{data:{invitationId,deliveryStatus}}`; 202 |
 | `GET /v1/portal/interactions/{interactionId}` | cookie central Auth | `{data:{interactionId,clientName,mode,signupAllowed,homeUrl}}`; 200 (`mode`: `"login"` \| `"signup"` con `prompt=create`; `signupAllowed`: `self_signup` y app+tenant `active`; `homeUrl`: `applications.home_url` revalidada (https, o http solo a localhost, sin credenciales ni fragment) o `null`, nunca derivada del request, AUT-7) |
-| `POST /v1/portal/sessions` | `interactionId`, `email`, `password` | `{data:{access:"granted",continuation}}` o `{data:{access:"denied"}}` (credenciales correctas sin acceso a la app: sin `continuation`, la interacción queda sin resolver y no se crea sesión central; AUT-7); 200; response no token/cookie de app |
+| `POST /v1/portal/sessions` | `interactionId`, `email`, `password` | `{data:{access:"granted",continuation}}` o `{data:{access:"denied"}}` (credenciales correctas sin acceso a la app, solo si la app NO es abierta (`self_signup = false`) o el acceso/la Membership están suspendidos; en una app abierta el login suma Membership y acceso y responde `granted` (AUT-21): sin `continuation`, la interacción queda sin resolver y no se crea sesión central; AUT-7); 200; response no token/cookie de app |
 | `POST /v1/portal/signups` | `interactionId`, `email` | `{data:{expiresInS:600,resendAfterS:60}}`; 202; igual para emails nuevos y existentes |
 | `POST /v1/portal/signups/verify` | `interactionId`, `code` (exactamente seis dígitos) | `{data:{next:"profile"}}` para email nuevo o `{data:{next:"continue",continuation,account:{access,addedApp,otherApps}}}` para cuenta existente; 200 |
 | `POST /v1/portal/signups/complete` | `interactionId`, `name`, `password` | `{data:{continuation}}`; 200 |

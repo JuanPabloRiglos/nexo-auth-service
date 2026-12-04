@@ -38,7 +38,7 @@ describe('migración session-lifecycle-audit (AUT-16 D10)', () => {
 
   it('AUT-16-AC3: el down vuelve a la lista anterior y el up la restaura', async () => {
     await client.query('TRUNCATE audit_events');
-    await db.migrate('down');
+    await db.migrate('down', 2); // Primero AUT-21 (open-access-audit), luego esta.
     for (const action of NEW_ACTIONS) {
       const err = await failure(action);
       expect(err?.code, action).toBe('23514');

@@ -5,6 +5,7 @@ import { Type } from 'typebox';
 
 import { authorizeClient, findApplicationSignupInfo } from '../access/authorize-client.ts';
 import { parseHomeUrl } from '../access/home-url.ts';
+import { ensureOpenAccess } from '../access/open-access.ts';
 import { recordAuditEvent } from '../audit/audit-events.ts';
 import type { Authenticator } from '../identity/authenticate.ts';
 import { auditEmailHash, emailDigest } from '../identity/email.ts';
@@ -172,6 +173,10 @@ export const registerPortalRoutes = (app: FastifyInstance, deps: PortalDeps): vo
         return sendError(request, reply, 401, 'authentication_error', 'INVALID_CREDENTIALS', 'Invalid credentials');
       }
 
+      // AUT-21 D2: credenciales correctas y ANTES de decidir el acceso; en una app abierta suma Membership y acceso.
+      await ensureOpenAccess(db, result.userId, interaction.clientId, {
+        requestId: audit.requestId, ip: audit.ip, via: 'password',
+      });
       // Sin auditoría no hay login: si el insert falla es 500 y la interacción queda sin resultado.
       const access = await authorizeClient(db, result.userId, interaction.clientId);
       await recordAuditEvent(db, {
