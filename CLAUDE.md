@@ -30,7 +30,10 @@ repo son la verdad técnica.
   (`applications.home_url`, revalidada con `src/access/home-url.ts`). `SEED_APP_HOME_URL` (opcional) la carga en el seed.
 - Desde AUT-17, cada client tiene `oauth_post_logout_redirect_uris` (a dónde vuelve la persona tras el logout; las expone el
   `ClientStore`; seed `SEED_CLIENT_POST_LOGOUT_REDIRECT_URIS`, default el origen de la primera redirect URI con `/`) y existe
-  el flag opcional `OIDC_LOGOUT_UI` (solo `library`, que es lo que hace el provider hoy; `portal` lo suma AUT-20).
+  el flag opcional `OIDC_LOGOUT_UI` (`library`, default: páginas de la librería; `portal`, desde AUT-20: `logoutSource` propio que
+  redirige a `/salir` y rutas `GET`/`POST /v1/portal/logout`; con `library` esas rutas dan 404). El cierre de la sesión central
+  (`endCentralSession`, `src/oidc/revocation.ts`) anda en los dos modos. Pasar el default a `portal` lo hace el orquestador en la
+  tanda de AUP-14: `src/shared/config.ts`, `.env.example` y el unit `AUT-17-AC4`, y después `pnpm test`.
 - Desde AUT-16, el canje del code devuelve `refresh_token` (rotación en cada uso, sin `offline_access`, tope de 8 h; reuse revoca la
   familia y audita `auth.refresh.reuse_detected`; cualquier falla es `400 invalid_grant`). Contrato en `docs/api/mvp-contracts.md`.
 - **El pipeline del kit (`.claude/pipeline.json`, hooks) se arma después del MVP.** Hasta
