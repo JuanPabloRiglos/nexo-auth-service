@@ -96,4 +96,7 @@ Dejar listo lo que el logout central (AUT-20) necesita y que no tiene riesgo pro
 - 2026-12-04: crítica de Fable (CHANGES REQUIRED). AUT-17 se partió (I4): acá quedan URIs, seed, `ClientStore` y el flag
   (I3); el cierre central pasó a AUT-20.
 
+- 2026-12-04: implementado (migración, `ClientStore`, seed, flag, docs); typecheck, lint y test en verde. Pendiente: revisión.
+
 ## Desvíos respecto del issue
+- Los tests de migración `down N` de AUT-5/7/14/15 (`application-home-url`, `oidc-schema`, `signup-schema`) suben su cuenta en 1 por la migración nueva.

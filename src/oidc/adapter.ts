@@ -133,8 +133,15 @@ class ClientStore {
   }
 
   async find(clientId: string): Promise<Payload | undefined> {
-    const { rows } = await this.#db.query<{ client_id: string; name: string; redirect_uris: string[] | null }>(
+    const { rows } = await this.#db.query<{
+      client_id: string;
+      name: string;
+      redirect_uris: string[] | null;
+      post_logout_redirect_uris: string[];
+    }>(
       `SELECT c.client_id, a.name,
+              ARRAY(SELECT p.post_logout_redirect_uri FROM oauth_post_logout_redirect_uris p
+                     WHERE p.oauth_client_id = c.id ORDER BY p.post_logout_redirect_uri) AS post_logout_redirect_uris,
               array_agg(r.redirect_uri ORDER BY r.redirect_uri) FILTER (WHERE r.redirect_uri IS NOT NULL) AS redirect_uris
          FROM oauth_clients c
          JOIN applications a ON a.id = c.application_id
@@ -152,6 +159,7 @@ class ClientStore {
       client_name: row.name,
       client_secret: this.#placeholder,
       redirect_uris: row.redirect_uris,
+      post_logout_redirect_uris: row.post_logout_redirect_uris,
       grant_types: ['authorization_code'],
       response_types: ['code'],
       token_endpoint_auth_method: 'client_secret_basic',

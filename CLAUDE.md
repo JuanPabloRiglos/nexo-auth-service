@@ -28,6 +28,9 @@ repo son la verdad técnica.
 - Desde AUT-7, `POST /v1/portal/sessions` responde `access: "granted"` (con `continuation`) o `access: "denied"` (sin
   `continuation`; no resuelve la interacción ni crea sesión) y `GET /v1/portal/interactions/:id` suma `homeUrl`
   (`applications.home_url`, revalidada con `src/access/home-url.ts`). `SEED_APP_HOME_URL` (opcional) la carga en el seed.
+- Desde AUT-17, cada client tiene `oauth_post_logout_redirect_uris` (a dónde vuelve la persona tras el logout; las expone el
+  `ClientStore`; seed `SEED_CLIENT_POST_LOGOUT_REDIRECT_URIS`, default el origen de la primera redirect URI con `/`) y existe
+  el flag opcional `OIDC_LOGOUT_UI` (solo `library`, que es lo que hace el provider hoy; `portal` lo suma AUT-20).
 - **El pipeline del kit (`.claude/pipeline.json`, hooks) se arma después del MVP.** Hasta
   entonces no hay pre-commit que proteja `main`: los agentes no commitean y nunca trabajan
   sobre `main`; commitea Juan. Los issues viven en `docs/issues/`.

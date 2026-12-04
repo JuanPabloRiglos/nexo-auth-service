@@ -169,4 +169,29 @@ describe('guardia de runSeed', () => {
     expect(r.createPool).not.toHaveBeenCalled();
     expect(r.logs.join(' ')).not.toContain('corta');
   });
+  it('AUT-17-AC3: SEED_CLIENT_POST_LOGOUT_REDIRECT_URIS ausente -> origen de la primera redirect URI con /', () => {
+    const r = loadSeedConfig(VALID);
+    if (!r.ok) throw new Error(JSON.stringify(r.errors));
+    expect(r.config.postLogoutRedirectUris).toEqual(['http://localhost:5173/']);
+  });
+
+  it('AUT-17-AC3: vacía -> ninguna; varias -> todas (sin duplicados, con trim)', () => {
+    const empty = loadSeedConfig({ ...VALID, SEED_CLIENT_POST_LOGOUT_REDIRECT_URIS: '' });
+    if (!empty.ok) throw new Error(JSON.stringify(empty.errors));
+    expect(empty.config.postLogoutRedirectUris).toEqual([]);
+    const many = loadSeedConfig({
+      ...VALID,
+      SEED_CLIENT_POST_LOGOUT_REDIRECT_URIS: 'http://localhost:5173/, https://app.example.com/bye,http://localhost:5173/',
+    });
+    if (!many.ok) throw new Error(JSON.stringify(many.errors));
+    expect(many.config.postLogoutRedirectUris).toEqual(['http://localhost:5173/', 'https://app.example.com/bye']);
+  });
+
+  it('AUT-17-AC3: una inválida falla nombrando el campo, sin el valor', () => {
+    for (const bad of ['http://evil.example.com/x-secreto', 'https://a.example.com/#frag', 'https://*.example.com/', '/relativa']) {
+      const errors = errorsOf({ ...VALID, SEED_CLIENT_POST_LOGOUT_REDIRECT_URIS: bad });
+      expect(errors.map((e) => e.path)).toContain('/SEED_CLIENT_POST_LOGOUT_REDIRECT_URIS');
+      expect(JSON.stringify(errors)).not.toContain('secreto');
+    }
+  });
 });
