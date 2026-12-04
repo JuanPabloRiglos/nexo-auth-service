@@ -3,7 +3,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import Provider, { errors, interactionPolicy } from 'oidc-provider';
 
 import { authorizeClient } from '../access/authorize-client.ts';
+import { recordAuditEvent } from '../audit/audit-events.ts';
 import { describeRequestError } from '../observability/logger.ts';
+import { auditIp } from '../security/client-ip.ts';
 import type { AuthConfig } from '../shared/config.ts';
 import { describeDbError, type Db } from '../shared/db.ts';
 import { createSsoSession, isSsoSessionValid, revokeSsoSession, SSO_ABSOLUTE_MS } from '../sessions/sso-sessions.ts';
@@ -72,10 +74,21 @@ export const createOidc = (options: OidcOptions): Oidc => {
     const user = rows[0];
     if (!user) return undefined;
     if (token) {
-      // Canje del code: es lo único que corta una sesión/acceso revocado entre code y canje (T6).
+      // Canje del code y refresh: es lo único que corta una sesión/acceso revocado después de emitir (T6).
       if (!token.clientId || !(await authorizeClient(db, sub, token.clientId))) return undefined;
       if (!token.sessionUid) return undefined;
-      const valid = await isSsoSessionValid(db, { uid: token.sessionUid, userId: sub, now: new Date(), touch: false });
+      // AUT-16 D4/D5: el refresh cuenta como actividad (touch) y exige una fila de sso_sessions anterior
+      // a su familia (`iiat`); el code no toca la sesión.
+      const isRefresh = token.kind === 'RefreshToken';
+      // Sin `iiat` no se puede aplicar D5: se rechaza en vez de aceptar (falla cerrado).
+      if (isRefresh && typeof token.iiat !== 'number') return undefined;
+      const valid = await isSsoSessionValid(db, {
+        uid: token.sessionUid,
+        userId: sub,
+        now: new Date(),
+        touch: isRefresh,
+        ...(isRefresh && typeof token.iiat === 'number' ? { familyStartedAt: token.iiat } : {}),
+      });
       if (!valid) return undefined;
       // T8: exp atado al instante de la decisión.
       ctx.state ??= {};
@@ -119,11 +132,15 @@ export const createOidc = (options: OidcOptions): Oidc => {
     const grantId = ctx.oidc.result?.consent?.grantId || ctx.oidc.session.grantIdFor(ctx.oidc.client.clientId);
     if (grantId) {
       const existing = await ctx.oidc.provider.Grant.find(grantId);
-      if (existing && ctx.oidc.requestParamOIDCScopes.has('profile') && !existing.getOIDCScopeFiltered(new Set(['profile']))) {
-        existing.addOIDCScope('profile');
-        await existing.save();
+      // AUT-16 D9: un reuse revoca el Grant pero no la sesión central; con el Grant ausente se cae a crear uno
+      // nuevo (si no, cada /oidc/auth termina en access_denied hasta que la sesión vence).
+      if (existing) {
+        if (ctx.oidc.requestParamOIDCScopes.has('profile') && !existing.getOIDCScopeFiltered(new Set(['profile']))) {
+          existing.addOIDCScope('profile');
+          await existing.save();
+        }
+        return existing;
       }
-      return existing;
     }
     const accountId = ctx.oidc.session.accountId;
     const access = accountId ? await authorizeClient(db, accountId, ctx.oidc.client.clientId) : undefined;
@@ -139,13 +156,20 @@ export const createOidc = (options: OidcOptions): Oidc => {
   const provider = new Provider(config.oidc.issuer, {
     adapter: createAdapterFactory({
       db,
-      hooks: { afterFind: (k, i, f) => hooks.afterFind?.(k, i, f) },
+      hooks: {
+        afterFind: (k, i, f) => hooks.afterFind?.(k, i, f),
+        afterConsume: (k, i) => hooks.afterConsume?.(k, i),
+      },
       ...(options.clientSecretPlaceholder ? { clientSecretPlaceholder: options.clientSecretPlaceholder } : {}),
     }),
     jwks: { keys: config.oidc.jwks.keys },
     findAccount,
     loadExistingGrant,
-    // S1: solo Code. Sin implicit/hybrid (id_token, token) ni offline_access (no hay refresh hasta S2).
+    // Solo Code. Sin implicit/hybrid (id_token, token) ni offline_access (exige prompt=consent y sobrevive al logout).
+    // AUT-16 D1: refresh para todo client que lo declara en grant_types, sin offline_access (esto suma
+    // `refresh_token` a los grant types de la librería, lib/helpers/configuration.js:514).
+    issueRefreshToken: async (_ctx: unknown, client: { grantTypeAllowed(type: string): boolean }) =>
+      client.grantTypeAllowed('refresh_token'),
     responseTypes: ['code'],
     scopes: ['openid', 'profile'],
     pkce: { required: () => true },
@@ -214,6 +238,8 @@ export const createOidc = (options: OidcOptions): Oidc => {
       Session: (_ctx: unknown, session: { loginTs?: number }) => remainingAbsolute(session?.loginTs, SESSION_ABSOLUTE_S),
       Grant: (ctx: any) => remainingAbsolute(ctx?.oidc?.session?.loginTs, SESSION_ABSOLUTE_S),
       AuthorizationCode: (ctx: any) => remainingAbsolute(ctx?.oidc?.session?.loginTs, CODE_TTL_S),
+      // AUT-16 D2: el refresh nunca vive más que la sesión absoluta de 8 h (la marca su propio exp).
+      RefreshToken: (_ctx: unknown, token: { authTime?: number }) => remainingAbsolute(token?.authTime, SESSION_ABSOLUTE_S),
       IdToken: ACCESS_TOKEN_TTL_S,
       Interaction: 1800,
     },
@@ -230,6 +256,30 @@ export const createOidc = (options: OidcOptions): Oidc => {
     revokeSsoSession(db, { uid: session.uid, reason: 'logout', now: new Date() }).catch((err: unknown) =>
       log.warn({ dbError: describeDbError(err) }, 'sso session revoke failed'),
     );
+  });
+  // AUT-16 D8: reuse de refresh (secuencial: el detalle lo pone la librería; carrera: lo pone el adapter).
+  // No se audita con `RefreshToken not found` (fila ausente por logout o suspensión). Async y sin esperar.
+  provider.on('grant.error', (ctx: any, err: { error_detail?: string }) => {
+    if (err?.error_detail !== 'refresh token already used' && err?.error_detail !== 'RefreshToken already consumed') return;
+    const accountId: unknown = ctx?.oidc?.entities?.RefreshToken?.accountId;
+    const clientId: unknown = ctx?.oidc?.client?.clientId;
+    if (typeof clientId !== 'string') return;
+    const reqId: string = ctx.req?.reqId ?? 'req_unknown';
+    log.warn({ reqId, clientId }, 'oidc.refresh_reuse');
+    void (async () => {
+      const tenant = await db.query<{ tenant_id: string }>(
+        'SELECT a.tenant_id FROM oauth_clients c JOIN applications a ON a.id = c.application_id WHERE c.client_id = $1',
+        [clientId],
+      );
+      await recordAuditEvent(db, {
+        action: 'auth.refresh.reuse_detected',
+        actorUserId: typeof accountId === 'string' ? accountId : null,
+        tenantId: tenant.rows[0]?.tenant_id ?? null,
+        requestId: reqId,
+        ip: typeof ctx.req?.clientIp === 'string' ? auditIp(ctx.req.clientIp) : null,
+        metadata: { clientId },
+      });
+    })().catch((auditErr: unknown) => log.warn({ dbError: describeDbError(auditErr) }, 'refresh reuse audit failed'));
   });
   provider.on('server_error', (ctx: { req: { reqId?: string } }, err: unknown) =>
     log.error({ reqId: ctx.req.reqId, oidcError: describeRequestError(err) }, 'oidc server_error'),

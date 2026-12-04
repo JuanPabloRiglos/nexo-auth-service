@@ -92,7 +92,7 @@ describe('AUT-6 client desde la base y override del secreto', () => {
       expect(doc, key).not.toHaveProperty(key);
     }
     expect(doc.response_types_supported).toEqual(['code']);
-    expect(doc.grant_types_supported).toEqual(['authorization_code']);
+    expect(doc.grant_types_supported).toEqual(['authorization_code', 'refresh_token']); // AUT-16 AC1
     expect(doc.scopes_supported).not.toContain('offline_access');
     expect(doc.issuer).toBe(stack.issuer);
     const reg = await fetch(`${stack.issuer}/reg`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });

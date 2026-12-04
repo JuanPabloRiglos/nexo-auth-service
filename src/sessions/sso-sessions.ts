@@ -47,25 +47,34 @@ export const createSsoSession = async (
 
 // Vigente = no revocada, `now - last_seen_at <= 30 min`, `now < absolute_expires_at`,
 // `security_version` igual a la del user y misma persona. Con `touch` actualiza `last_seen_at`
-// en la misma sentencia (el `Check` de la policy); sin `touch` solo consulta (canje del code).
+// en la misma sentencia (el `Check` de la policy y el refresh); sin `touch` solo consulta (canje del code).
+// `familyStartedAt` (AUT-16 D5, refresh): exige que la fila sea anterior a la familia del token
+// (`iiat`, en segundos), así un refresh rechazado por inactividad no revive con una fila nueva
+// de la misma `Session` de la librería. Borde aceptado: mismo segundo (se trunca a segundos).
 export const isSsoSessionValid = async (
   db: Db,
-  params: { uid: string; userId: string; now: Date; touch: boolean },
+  params: { uid: string; userId: string; now: Date; touch: boolean; familyStartedAt?: number },
 ): Promise<boolean> => {
-  const { uid, userId, now, touch } = params;
+  const { uid, userId, now, touch, familyStartedAt } = params;
   const idleCutoff = new Date(now.getTime() - SSO_IDLE_MS);
+  const queryParams: unknown[] = [uid, userId, now, idleCutoff];
+  let family = '';
+  if (familyStartedAt !== undefined) {
+    queryParams.push(familyStartedAt);
+    family = " AND date_trunc('second', s.created_at) <= to_timestamp($5::double precision)";
+  }
   const valid = `s.oidc_session_uid = $1 AND s.user_id = $2 AND s.revoked_at IS NULL
         AND s.last_seen_at >= $4 AND s.absolute_expires_at > $3
-        AND s.security_version = u.security_version AND u.status = 'active'`;
+        AND s.security_version = u.security_version AND u.status = 'active'${family}`;
   const result = touch
     ? await db.query(
         `UPDATE sso_sessions s SET last_seen_at = $3 FROM users u
           WHERE u.id = s.user_id AND ${valid}`,
-        [uid, userId, now, idleCutoff],
+        queryParams,
       )
     : await db.query(
         `SELECT 1 FROM sso_sessions s JOIN users u ON u.id = s.user_id WHERE ${valid}`,
-        [uid, userId, now, idleCutoff],
+        queryParams,
       );
   return (result.rowCount ?? 0) === 1;
 };

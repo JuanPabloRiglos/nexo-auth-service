@@ -8,6 +8,9 @@ import type { Db } from '../shared/db.ts';
 export type AdapterHooks = {
   // Corre después de leer la fila en `find()`: barrera determinista del test de concurrencia (Q6).
   afterFind?: (kind: string, id: string, found: boolean) => Promise<void> | void;
+  // Corre después de un `consume()` exitoso y antes de volver (AUT-16 D7): la ventana real
+  // "consumido antes de t0, hijo guardado después" que necesitan AUT-18 y AUT-20.
+  afterConsume?: (kind: string, id: string) => Promise<void> | void;
 };
 
 type Payload = Record<string, any>;
@@ -27,7 +30,7 @@ export const toStoredPayload = (kind: string, payload: Payload): Payload => {
 };
 
 // Adapter de payloads (T4): tabla única `oidc_payloads`. Garantías que la librería NO da:
-//  - `consume()` atómico: ignora el retorno, así que perder la carrera tira InvalidGrant;
+//  - `consume()` atómico: ignora el retorno, así que perder la carrera tira InvalidGrant (fila ausente: sin revocar);
 //  - perder esa carrera revoca la familia (Grant + tokens).
 // NO toca `sso_sessions`: su `destroy` de Session corre también en cada rotación de id.
 class PayloadAdapter {
@@ -105,16 +108,21 @@ class PayloadAdapter {
       'UPDATE oidc_payloads SET consumed_at = $3 WHERE kind = $1 AND id_hash = $2 AND consumed_at IS NULL',
       [this.#kind, hash, new Date()],
     );
-    if (res.rowCount === 1) return;
-    // Perdimos la carrera (o ya estaba consumido): se revoca la familia y se falla con error OAuth.
-    const { rows } = await this.#db.query<{ grant_id: string | null }>(
-      'SELECT grant_id FROM oidc_payloads WHERE kind = $1 AND id_hash = $2',
+    if (res.rowCount === 1) {
+      await this.#hooks.afterConsume?.(this.#kind, id);
+      return;
+    }
+    const { rows } = await this.#db.query<{ consumed_at: Date | null; grant_id: string | null }>(
+      'SELECT consumed_at, grant_id FROM oidc_payloads WHERE kind = $1 AND id_hash = $2',
       [this.#kind, hash],
     );
-    const grantId = rows[0]?.grant_id;
-    if (grantId) {
-      await this.#db.query('DELETE FROM oidc_payloads WHERE grant_id = $1', [grantId]);
-      await this.#db.query("DELETE FROM oidc_payloads WHERE kind = 'Grant' AND id_hash = $1", [hashId(grantId)]);
+    const row = rows[0];
+    // Sin fila: la borró un logout o una suspensión (AUT-16 D6). No es un robo: no se revoca ni se audita.
+    if (!row || !row.consumed_at) throw new errors.InvalidGrant(`${this.#kind} not found`);
+    // Con `consumed_at` (reuse o carrera perdida): se revoca la familia y se falla con error OAuth.
+    if (row.grant_id) {
+      await this.#db.query('DELETE FROM oidc_payloads WHERE grant_id = $1', [row.grant_id]);
+      await this.#db.query("DELETE FROM oidc_payloads WHERE kind = 'Grant' AND id_hash = $1", [hashId(row.grant_id)]);
     }
     throw new errors.InvalidGrant(`${this.#kind} already consumed`);
   }
@@ -160,7 +168,7 @@ class ClientStore {
       client_secret: this.#placeholder,
       redirect_uris: row.redirect_uris,
       post_logout_redirect_uris: row.post_logout_redirect_uris,
-      grant_types: ['authorization_code'],
+      grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
       token_endpoint_auth_method: 'client_secret_basic',
       id_token_signed_response_alg: 'ES256',

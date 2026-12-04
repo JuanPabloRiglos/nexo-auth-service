@@ -68,6 +68,9 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
   app.addHook('onRequest', async (request, reply) => {
     // Los logs del provider (Q13c) y las respuestas de /oidc/* llevan el request ID.
     (request.raw as { reqId?: string }).reqId = request.id;
+    // AUT-16 (revisión): la IP que vale para auditar dentro de oidc-provider es la de Fastify (confía solo en
+    // loopback). `ctx.ip` de Koa, con `provider.proxy = true`, toma el primer X-Forwarded-For, que pone el cliente.
+    (request.raw as { clientIp?: string }).clientIp = request.ip;
     reply.raw.setHeader('x-request-id', request.id);
   });
   // D5 de AUT-8: freno grueso por IP en todas las rutas salvo /livez y /readyz (incluye /oidc/*).

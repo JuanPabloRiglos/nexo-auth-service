@@ -8,7 +8,11 @@ export type AuditAction =
   | 'auth.signup.code_requested'
   | 'auth.signup.code_failed'
   | 'auth.signup.account_created'
-  | 'auth.signup.app_linked';
+  | 'auth.signup.app_linked'
+  | 'auth.refresh.reuse_detected'
+  | 'auth.logout'
+  | 'auth.user.suspended'
+  | 'auth.user.reactivated';
 
 export type AuditEvent = {
   action: AuditAction;
@@ -17,7 +21,7 @@ export type AuditEvent = {
   requestId: string;
   ip: string | null;
   metadata: {
-    emailHash: string | null;
+    emailHash?: string | null;
     clientId: string;
     reason?:
       | 'unknown_email'

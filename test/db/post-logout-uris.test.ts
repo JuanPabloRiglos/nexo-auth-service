@@ -57,7 +57,7 @@ describe('oauth_post_logout_redirect_uris (AUT-17)', () => {
   });
 
   it('AUT-17-AC1: down borra la tabla y up la recrea', async () => {
-    await db.migrate('down');
+    await db.migrate('down', 2); // Primero AUT-16 (auditoría), luego AUT-17.
     const gone = await client.query("SELECT to_regclass('oauth_post_logout_redirect_uris') AS t");
     expect(gone.rows[0]?.t).toBeNull();
     await db.migrate('up');

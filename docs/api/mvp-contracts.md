@@ -107,6 +107,30 @@ La aplicación inicia Authorization Code + PKCE S256; cliente confidencial BFF g
 
 El JWT válido no elimina la necesidad de que cada operación administrativa valide access token audience/scopes y relaciones vigentes en servidor. Para API de negocio, el consumidor valida access token (audience incluida) y permisos locales. Con token de 300 s + leeway 30 s, 330 s es límite nominal solo con relojes issuer/consumer alineados; el bound real agrega el desfase entre ellos. Para prometer 330 s real, presupuesto combinado de leeway+clock drift debe ser <=30 s. Cache u offline validation añade su propia ventana y no queda cubierta.
 
+## Refresh (AUT-16)
+
+Para que el BFF de una app renueve su access token sin pasar por el login, durante la vida de la sesión central.
+
+- **Canje de code** (`POST /oidc/token`, `client_secret_basic`): igual que siempre, más `refresh_token`. Sin `offline_access`: el refresh
+  no sobrevive al logout. Discovery: `grant_types_supported = ["authorization_code","refresh_token"]`; `scopes_supported` sin `offline_access`.
+- **Refresh:** `grant_type=refresh_token&refresh_token=<R>` (opcional `scope`, solo un subconjunto). 200 con `access_token` (JWT,
+  `aud` = `urn:nexo:app:<appId>`), `id_token`, `refresh_token` **nuevo siempre**, `expires_in` (tiempo restante, no 300 fijo) y
+  `token_type`. El refresh anterior deja de servir en el acto (rotación en cada uso, sin gracia).
+- **Cualquier falla es `400 invalid_grant`:** refresh viejo o reusado, sesión vencida por inactividad o por las 8 h, logout, usuario o
+  acceso suspendido. El BFF no las distingue: **siempre manda a `/oidc/auth`**. Si la sesión central sigue viva (por ejemplo, después
+  de un reuse), vuelve con code sin pedir contraseña.
+- **Reuse o carrera:** se revoca la familia entera (Grant y todos sus tokens), incluido el refresh que acaba de ganar la carrera, y se
+  audita `auth.refresh.reuse_detected`. La sesión central **no** se cierra.
+- **Inactividad:** un refresh exitoso cuenta como actividad y extiende los 30 min, con tope en las 8 h desde el login. Un re-login en la
+  misma sesión (`prompt=login`, `prompt=create`, o volver tras vencer por inactividad) corta los refresh de las familias anteriores.
+- **Obligaciones del BFF (Brújula):**
+  - Guardar el último `refresh_token` y el último `id_token` server-side.
+  - **Singleflight entre instancias** (no solo dentro del proceso): un lock por sesión del BFF en su store compartido. Dos instancias
+    que refrescan a la vez desloguean a la persona.
+  - El refresh sale **siempre de un request de la persona**, nunca de un timer ni de un keep-alive de Realtime: cuenta como actividad
+    y uno automático anularía los 30 min de inactividad.
+  - Ante `invalid_grant` o una respuesta perdida (timeout), **no reintentar**: mandar a `/oidc/auth`.
+
 ## Origen, cookies, logout y CSRF
 
 Propuesta de demo: `identity.example.test` es el origen público compartido de Portal y Auth; reverse proxy sirve las páginas Astro SSR del Portal y reenvía `/oidc/*` y `/v1/*` a Auth. Auth es dueño del cookie SSO host-only (sin `Domain` compartido), de su emisión y validación; Portal no maneja tokens, no crea sesión de negocio ni borra cookies de otros hosts. Las aplicaciones demo viven en orígenes separados: cada BFF guarda tokens server-side y usa su propia cookie host-only. Auth emite el resultado OIDC para el BFF; no comparte cookie entre dominios.
