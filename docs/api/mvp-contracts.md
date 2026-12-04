@@ -37,6 +37,7 @@ Con `prompt=none`, sin sesión central válida o sin acceso a la app (y sin posi
 | Continuar login OIDC | `POST /v1/portal/sessions` | Cookie central + interactionId | No es login OAuth alternativo; autentica dentro de interacción; 200 con `access`; `continuation` opaca solo si es `granted` |
 | Registro abierto | `POST /v1/portal/signups`, `POST /v1/portal/signups/verify`, `POST /v1/portal/signups/complete` | Cookie `_interaction` + interactionId | Solicita código, verifica y vincula la cuenta o completa el alta |
 | Estado sesión central | `GET /v1/portal/session` | Cookie host-only de Auth | Perfil mínimo, nunca tokens; 200/401 |
+| Otra cuenta | `POST /v1/portal/interactions/{interactionId}/switch-account` | Cookie `_interaction` + interactionId + Origin del issuer | "Entrar con otra cuenta" desde "Sin acceso": cierra la sesión central (si hay) y devuelve la `continuation` que reinicia la autorización de la misma app (AUT-19); ver la sección "Otra cuenta" |
 | Logout central | `GET` y `POST /v1/portal/logout` | Cookie host-only de Auth (el POST suma Origin del issuer) | Reemplaza a `DELETE /v1/portal/session` (AUTH-011, AUT-20). Solo con `OIDC_LOGOUT_UI=portal`; ver la sección "Logout" |
 | Solicitar recovery | `POST /v1/password-recovery-requests` | Público; `{email}` | Genérico y token anterior invalidado; 202 |
 | Completar recovery | `POST /v1/password-recoveries` | Público con token | Cambia credential y revoca grants; 204 |
@@ -66,12 +67,13 @@ Todos los campos de ejemplo son propuestas del contrato NEXO, no extensiones al 
 | `POST /v1/invitations/context` | `token` | `{data:{mode:"NEW"\|"EXISTING",maskedEmail,tenantName,applications[]}}`; 200; no consume; no-store |
 | `POST /v1/invitations/accept` | NEW: `token`, `newPassword`, `passwordConfirmation`; EXISTING: `token`, `currentPassword` | `{data:{accepted:true}}`; 200, sin sesión/tokens; rechaza campos de credencial de la otra rama |
 | `POST .../invitations/{id}/resend` | `Idempotency-Key` | `{data:{invitationId,deliveryStatus}}`; 202 |
-| `GET /v1/portal/interactions/{interactionId}` | cookie central Auth | `{data:{interactionId,clientName,mode,signupAllowed,homeUrl}}`; 200 (`mode`: `"login"` \| `"signup"` con `prompt=create`; `signupAllowed`: `self_signup` y app+tenant `active`; `homeUrl`: `applications.home_url` revalidada (https, o http solo a localhost, sin credenciales ni fragment) o `null`, nunca derivada del request, AUT-7) |
+| `GET /v1/portal/interactions/{interactionId}` | cookie central Auth | `{data:{interactionId,clientName,mode,signupAllowed,homeUrl,sessionExpired}}`; 200 (`sessionExpired`: booleano siempre presente, `true` solo si la interacción nació con una sesión de Nexo y esa sesión venció por tiempo (inactividad > 30 min, pasada la absoluta o `revoke_reason = 'expired'`), AUT-19; `mode`: `"login"` \| `"signup"` con `prompt=create`; `signupAllowed`: `self_signup` y app+tenant `active`; `homeUrl`: `applications.home_url` revalidada (https, o http solo a localhost, sin credenciales ni fragment) o `null`, nunca derivada del request, AUT-7) |
 | `POST /v1/portal/sessions` | `interactionId`, `email`, `password` | `{data:{access:"granted",continuation}}` o `{data:{access:"denied"}}` (credenciales correctas sin acceso a la app, solo si la app NO es abierta (`self_signup = false`) o el acceso/la Membership están suspendidos; en una app abierta el login suma Membership y acceso y responde `granted` (AUT-21): sin `continuation`, la interacción queda sin resolver y no se crea sesión central; AUT-7); 200; response no token/cookie de app |
 | `POST /v1/portal/signups` | `interactionId`, `email` | `{data:{expiresInS:600,resendAfterS:60}}`; 202; igual para emails nuevos y existentes |
 | `POST /v1/portal/signups/verify` | `interactionId`, `code` (exactamente seis dígitos) | `{data:{next:"profile"}}` para email nuevo o `{data:{next:"continue",continuation,account:{access,addedApp,otherApps}}}` para cuenta existente; 200 |
 | `POST /v1/portal/signups/complete` | `interactionId`, `name`, `password` | `{data:{continuation}}`; 200 |
 | `GET /v1/portal/session` | cookie host-only Auth | `{data:{authenticated,user:{id,displayName?},expiresAt}}`; 200 |
+| `POST /v1/portal/interactions/{interactionId}/switch-account` | cookie `_interaction`, Origin del issuer, body `{}` (se ignora) | `{data:{continuation}}`; 200; 403 `ACCESS_DENIED` sin Origin; 404 (interacción inexistente, vencida o distinta de la cookie) |
 | `GET /v1/portal/logout` | cookie Auth | `{data:{clientName,homeUrl,confirm}}`; 200 o 404 (sin pedido pendiente, vencido o `library`) |
 | `POST /v1/portal/logout` | cookie Auth, Origin del issuer, body `{}` | `{data:{redirectTo}}`; 200; 403 `ACCESS_DENIED` sin Origin; 404 como el GET |
 | `POST /v1/password-recovery-requests` | `email`, `Idempotency-Key?` | `{data:{accepted:true}}`; 202, respuesta constante |
@@ -163,6 +165,18 @@ Para que el BFF de una app renueve su access token sin pasar por el login, duran
 - `404 NOT_FOUND` si no hay sesión con cuenta, si no hay pedido pendiente o si el pedido tiene más de 300 s; un segundo POST da 404. `403 ACCESS_DENIED` sin Origin o con otro.
 - La barrera es este endpoint: `redirectTo` solo puede ser `/sesion-cerrada` o una URI que la librería validó contra las registradas del client. El GET nunca devuelve el `xsrf`, el hint, el `accountId` ni el email, y el POST nunca redirige a una URL del body o de headers.
 - Sin sesión central, la librería no pasa por `/salir`: auto-postea su confirmación y vuelve a la `post_logout_redirect_uri` o a `/sesion-cerrada`.
+
+## Otra cuenta (AUT-19)
+
+`POST /v1/portal/interactions/{interactionId}/switch-account` (Origin igual al del issuer, cookie `_interaction` que coincide con el id, body `{}`; `Cache-Control: no-store`). Sirve desde el login (`denied` sin resolver) y desde el registro (`denied` ya resuelto con `access_denied`).
+
+```jsonc
+{ "data": { "continuation": "/oidc/auth?client_id=brujula&redirect_uri=…&response_type=code&scope=openid+email+profile&state=…&nonce=…&code_challenge=…&code_challenge_method=S256&prompt=login" } }
+```
+
+- La `continuation` empieza siempre con el path del authorization endpoint del issuer (`/oidc/auth?`), no tiene `#` y se arma solo con los params guardados en la interacción (nada del body, `Referer`, `Origin` ni query), con `prompt=login` (reemplaza `login` o `create`). Se omite `id_token_hint`: es de la cuenta que se abandona. La app no se entera: su `state`, `nonce` y PKCE siguen pendientes y recibe un solo callback.
+- Si la interacción nació con una sesión central, se cierra con `endCentralSession` (`reason: 'switch_account'`: Grants, tokens, Session y `sso_sessions`, y la cookie `__Host-nexo_session` se borra en esta respuesta); si no, no se cierra ni audita nada. Después se destruye la interacción vieja (un segundo POST o un GET dan 404). Una sesión distinta en la cookie no se cierra.
+- Límite aceptado (D7): al cumplirse las 8 h absolutas la Session de la librería vence a la vez, la interacción nace sin sesión y `sessionExpired` es `false`.
 
 ## Origen, cookies, logout y CSRF
 

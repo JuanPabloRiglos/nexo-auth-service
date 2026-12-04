@@ -147,4 +147,11 @@ flowchart TD
 - 2026-12-04: crítica de Fable (CHANGES REQUIRED). Aplicado: dependencia de AUT-20 (se partió AUT-17), M2 (orden en D1 y
   mutación de AC1), M3 (sin cambios al tipo), D6b y caso de AC5 por la decisión 3 de Juan.
 
+- 2026-12-04: implementado (Codex/Claude): fachada, `ssoSessionExpired`, ruta, tests `portal-switch-account` y `portal-session-expired`, docs y CHANGELOG. Pendiente de revisión.
+
 ## Desvíos respecto del issue
+
+- **`id_token_hint` se omite de la `continuation`.** D1 dice "todos los params definidos": se excluye ese único param porque es un token de la cuenta que se abandona (el nuevo `/oidc/auth` lo contrastaría con quien entra y arriesga un bucle de login) y puede pasar de los 4096 caracteres que acepta el validador del Portal.
+- **`endCentralSession` suma un 4.º parámetro opcional `expectedSessionUid`** (el uid de la Session a la que nació atada la interacción): si la cookie trae otra Session no se cierra nada. Sin esto, una cookie con la sesión de otra persona (otra pestaña, otro login) se cerraría por una interacción ajena. Si la interacción nació sin sesión no se llama a `endCentralSession` (la sesión que una pestaña abrió después no se toca).
+- La `continuation` repite `login_hint` si la app lo mandó (no es filtración: es un param de la app, no de la cuenta); anotado por si el Portal algún día prellena el email.
+- Sin otros desvíos: el contrato coincide con el consumidor del Portal (`cambiarCuenta`, `reinicioSeguro`: `/oidc/auth?` + ASCII imprimible sin `#`, máx. 4096).

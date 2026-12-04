@@ -91,3 +91,23 @@ export const revokeSsoSession = async (
     [params.uid, params.now, params.reason],
   );
 };
+
+// AUT-19 D6: ¿la sesión de la librería `uid` de esa persona venció POR TIEMPO? Mira la última fila de ese uid:
+// `expired` (revocada por un re-login tardío) o sin revocar pero con inactividad > 30 min o pasada la absoluta.
+// Un logout, una suspensión o un cambio de `security_version` no son "vencida". Sin fila, `false`.
+export const ssoSessionExpired = async (
+  db: Queryable,
+  params: { uid: string; userId: string; now: Date },
+): Promise<boolean> => {
+  const { uid, userId, now } = params;
+  const idleCutoff = new Date(now.getTime() - SSO_IDLE_MS);
+  const { rows } = await db.query<{ expired: boolean }>(
+    `SELECT (revoke_reason = 'expired'
+             OR (revoked_at IS NULL AND (last_seen_at < $3 OR absolute_expires_at <= $4))) AS expired
+       FROM sso_sessions
+      WHERE oidc_session_uid = $1 AND user_id = $2
+      ORDER BY created_at DESC LIMIT 1`,
+    [uid, userId, idleCutoff, now],
+  );
+  return rows[0]?.expired === true;
+};
