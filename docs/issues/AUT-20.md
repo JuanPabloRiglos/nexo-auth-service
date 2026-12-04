@@ -2,14 +2,14 @@
 
 <!-- Issue detallado de la épica S2 "Sesión que dura y se cierra bien" (tarjeta AUT-9). No es una spec del pipeline.
 Fecha: 2026-12-04 (sale de partir el AUT-17 original tras la crítica de Fable). Rama: feat/AUT-20-logout-central, sacada
-de `dev` DESPUÉS de que AUT-16 y AUT-17 estén mergeadas. Decisión: ADR AUTH-011 d4 y d5.
+de `dev` DESPUÉS de que AUT-16 y AUT-17 estén mergeadas. Decisión: ADR AUTH-011 d4, d5 y d9.
 Orquestado por Opus; crítico Fable; implementa Codex; revisa Opus. -->
 
 **Sprint:** S2 · **Lo implementa:** back-bd. Leé antes: `CLAUDE.md`, `AGENTS.md`, `docs/adr/AUTH-011-session-lifecycle.md`,
 `docs/issues/AUT-16.md` (refresh, `consume()`, `afterConsume`, auditoría), `docs/issues/AUT-17.md` (URIs de vuelta, flag),
 `docs/issues/AUT-6.md` (sesión central, `session.destroyed`) y `docs/issues/AUT-7.md` (`homeUrl`, estilo de contrato).
 Estándares: `~/.claude/standards/backend-architecture-standards.md` y `database-architecture-standards.md`.
-**Trazabilidad:** FR-08 · AUTH AC 10 y parte de AC 9 · AUTH-009 d6 · AUTH-011 d4, d5 · decisiones 1 y 2 de Juan
+**Trazabilidad:** FR-08 · AUTH AC 10 y parte de AC 9 · AUTH-009 d6 · AUTH-011 d4, d5, d9 · decisiones 1, 2 y 4 de Juan
 (04/12) · `mvp-contracts.md:39` y `:114`.
 **Commits:** el implementador no commitea. Con la revisión aprobada, el orquestador commitea y mergea a `dev`.
 
@@ -58,8 +58,10 @@ sequenceDiagram
   participant A as Auth /oidc
   participant P as Portal
   participant S as Auth /v1/portal
-  U->>B: "Cerrar sesión"
-  B->>B: logout local (borra su cookie y sus tokens)
+  U->>B: "Salir"
+  B->>B: logout local (borra su cookie y sus tokens; guarda el id_token ≤ 5 min)
+  B-->>U: pantalla "Saliste de {App}" de la app
+  U->>B: "Cerrar también en todas las apps"
   B-->>U: 302 /oidc/session/end?id_token_hint&post_logout_redirect_uri&state
   U->>A: GET end_session
   Note over A: valida hint, client y URI registrada; guarda el pedido con requestedAt
@@ -80,8 +82,15 @@ Sin sesión central (ya vencida o cerrada), la librería no pasa por `/salir`: a
 
 ### Para las apps (Brújula). Va a `docs/api/mvp-contracts.md`, sección "Logout"
 
-- **Logout local primero**: el BFF borra su cookie y sus tokens. Auth nunca borra cookies de la app.
-- **Después, logout central:** redirigir el navegador a
+- **"Salir" es logout local y nada más** (AUTH-011 d9, decisión 4 de Juan): el BFF borra su sesión y sus tokens (access y
+  refresh) y pone una cookie efímera de salida (host-only, `HttpOnly`, `Secure`, `SameSite=Lax`, ≤ 5 min). Auth
+  nunca borra cookies de la app, y este pedido no le llega. La app muestra su pantalla de salida con la opción "Cerrar
+  también en todas las apps".
+- **El logout central es esa opción.** El BFF ya hizo el logout local; para el hint usa el `id_token` que guardó del lado
+  del servidor para esa pantalla (≤ 5 min, un solo uso), buscado **solo** por la cookie de salida (nunca un id en la
+  URL). El botón es un **POST** con chequeo de `Origin` o token CSRF atado a esa cookie (sin él, un sitio tercero cierra
+  la sesión de Nexo sin preguntar). Si no tiene el `id_token`, va sin hint y Nexo pregunta. Entonces redirige el
+  navegador a
   `GET {issuer}/session/end?id_token_hint=<último id_token>&post_logout_redirect_uri=<URI registrada>&state=<opaco>`.
   `client_id` es opcional si va el hint. Mandar **siempre** `post_logout_redirect_uri`: la persona vuelve a la app
   (decisión 2 de Juan). Sin ella termina en "Cerraste sesión" de Nexo.
@@ -176,8 +185,9 @@ Sin sesión central (ya vencida o cerrada), la librería no pasa por `/salir`: a
   merge, el orquestador pasa el default de `OIDC_LOGOUT_UI` a `portal`** (`src/shared/config.ts`, `.env.example` y el unit
   del default), corre `pnpm test` del Service y después la integración real.
 - **AUT-19:** reusa `endCentralSession` con `reason: 'switch_account'`. **AUT-18:** suma `revokeAccount` a `revocation.ts`.
-- **Brújula:** logout local, después redirect a `/oidc/session/end` con el último `id_token`, su URI registrada y un
-  `state` que compara al volver.
+- **Brújula:** "Salir" es logout local con cookie efímera de salida y pantalla de salida propia ("Saliste de Brújula").
+  Esa pantalla ofrece "Cerrar también en todas las apps": POST con `Origin` validado que redirige a `/oidc/session/end`
+  con el `id_token` guardado (≤ 5 min, un solo uso), su URI registrada y un `state` que compara al volver.
 
 ## ❓ Decisiones para Juan
 
@@ -191,5 +201,8 @@ Sin sesión central (ya vencida o cerrada), la librería no pasa por `/salir`: a
 - 2026-12-04: v2 aprobada por Fable con correcciones: N1 (orden del cambio de flag, tests con el flag explícito), N2 (D2
   con `aud`, D3 reescrito, caso nuevo en AC1), N5 (D8 `clientId: string | null`), N6 (cita del ADR d4 y d5; D1 aclara
   que el cierre funciona en `library`).
+- 2026-12-04: decisión 4 de Juan ("Salir" de la app es local; cerrar Nexo es la opción "Cerrar también en todas
+  las apps" de la app, AUTH-011 d9). Cambian el contrato "Para las apps", el diagrama y la obligación de Brújula. El
+  Service no cambia. Crítica de Fable (CHANGES REQUIRED, liviano) aplicada: cookie efímera de salida, POST con `Origin`.
 
 ## Desvíos respecto del issue
