@@ -53,10 +53,10 @@ Los dos riesgos que motivaron AUTH-009 siguen ahí:
    `self_signup` sigue mostrando "Sin acceso". Cada alta automática se audita (`auth.access.self_granted`).
    **Matiza AUTH-003** (3.3, punto 6 y "Un User autenticado no obtiene automáticamente acceso a todas las Applications"):
    la sesión central sigue sin dar acceso a las apps **cerradas**, pero en una app abierta sí lo da, sin ninguna acción de
-   la persona (alta silenciosa por SSO, también con `prompt=none`; decisión del orquestador, pendiente de confirmación de Juan). **Supuesto:** `self_signup` solo lo prende el
+   la persona (alta silenciosa por SSO, también con `prompt=none`; propuesta por el orquestador y confirmada por delegación el 04/12 con Juan ausente: Juan puede revertirla. La alternativa descartada es pedir login la primera vez que se entra por SSO a cada app abierta: protege solo una cuenta vacía en esa app y agrega fricción; como el consentimiento ya es implícito para toda app, la sesión central alcanza). **Supuesto:** `self_signup` solo lo prende el
    operador de plataforma, en apps propias de confianza. Una página que lleve el navegador a `/oidc/auth` de una app
    abierta crea la Membership y le entrega a esa app `sub`, email y nombre, pero el `code` solo viaja a su `redirect_uri`
-   registrada: el tercero no obtiene nada. Antes de dejar que un tenant externo prenda `self_signup` (S3), revisar.
+   registrada: el tercero no obtiene nada. Antes de dejar que un tenant externo prenda `self_signup` (S3), revisar. Hoy el supuesto se cumple por construcción: `self_signup` solo se escribe desde el seed (`src/cli/seed-dev.ts`); cualquier API que lo exponga tiene que revisar esta decisión antes.
 
 ## Consecuencias
 
