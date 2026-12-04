@@ -13,6 +13,7 @@ import { HashCapacityError } from '../identity/hash-limiter.ts';
 import type { Oidc } from '../oidc/index.ts';
 import { auditIp, ipKey } from '../security/client-ip.ts';
 import { consume } from '../security/throttle.ts';
+import { ssoSessionExpired } from '../sessions/sso-sessions.ts';
 import type { Db } from '../shared/db.ts';
 
 // Envelope de errores de mvp-contracts.md. Nunca incluye valores del request.
@@ -97,6 +98,11 @@ export const registerPortalRoutes = (app: FastifyInstance, deps: PortalDeps): vo
     const appInfo = await findApplicationSignupInfo(db, interaction.clientId);
     if (appInfo === undefined) return sendError(request, reply, 404, 'not_found', 'NOT_FOUND', 'Not found');
     const mode = interaction.prompt === 'create' ? 'signup' : 'login';
+    // AUT-19 D6: booleano; solo si la interacción nació con una sesión con cuenta y esa sesión venció por tiempo.
+    const sessionExpired =
+      interaction.sessionUid !== undefined && interaction.sessionAccountId !== undefined
+        ? await ssoSessionExpired(db, { uid: interaction.sessionUid, userId: interaction.sessionAccountId, now: new Date() })
+        : false;
     return reply.header('cache-control', 'no-store').send({
       data: {
         interactionId: interaction.uid,
@@ -105,9 +111,34 @@ export const registerPortalRoutes = (app: FastifyInstance, deps: PortalDeps): vo
         signupAllowed: appInfo.selfSignup,
         // AUT-7 D3: la columna se revalida; nunca se arma con datos del request.
         homeUrl: parseHomeUrl(appInfo.homeUrl),
+        sessionExpired,
       },
     });
   });
+
+  // AUT-19: "Entrar con otra cuenta". Orden (D1): leer interacción y params, armar la continuation, y recién
+  // después cerrar la sesión central (que invalida la interacción) y destruir la interacción.
+  app.post(
+    '/v1/portal/interactions/:interactionId/switch-account',
+    { schema: { params: InteractionParams, body: Type.Object({}) }, onRequest: requirePortalOrigin(issuerOrigin) },
+    async (request, reply) => {
+      const { interactionId } = request.params as { interactionId: string };
+      const interaction = await oidc.getInteraction(request.raw, reply.raw);
+      if (!interaction || interaction.uid !== interactionId) {
+        return sendError(request, reply, 404, 'not_found', 'NOT_FOUND', 'Not found');
+      }
+      // Solo con los params guardados en la interacción: nada del body, Referer, Origin ni query.
+      const continuation = await oidc.restartAuthorization(request.raw, reply.raw);
+      if (continuation === undefined) return sendError(request, reply, 404, 'not_found', 'NOT_FOUND', 'Not found');
+      // Solo si la interacción nació con sesión, y solo esa: una Session distinta en la cookie no se toca.
+      // `false` (otro cierre ya la destruyó) no frena: la persona igual quiere cambiar de cuenta.
+      if (interaction.sessionUid !== undefined) {
+        await oidc.endCentralSession(request.raw, reply.raw, 'switch_account', interaction.sessionUid);
+      }
+      await oidc.destroyInteraction(interaction.uid);
+      return reply.header('cache-control', 'no-store').send({ data: { continuation } });
+    },
+  );
 
   app.post(
     '/v1/portal/sessions',

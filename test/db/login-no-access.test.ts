@@ -173,6 +173,7 @@ describe('AUT-7 sin acceso: señal explícita para el Portal', () => {
           mode: 'login',
           signupAllowed: true,
           homeUrl: 'https://brujula.example.com/',
+          sessionExpired: false,
         },
       });
     });

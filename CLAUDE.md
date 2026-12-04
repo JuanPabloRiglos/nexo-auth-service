@@ -36,6 +36,7 @@ repo son la verdad técnica.
   tanda de AUP-14: `src/shared/config.ts`, `.env.example` y el unit `AUT-17-AC4`, y después `pnpm test`.
 - Desde AUT-16, el canje del code devuelve `refresh_token` (rotación en cada uso, sin `offline_access`, tope de 8 h; reuse revoca la
   familia y audita `auth.refresh.reuse_detected`; cualquier falla es `400 invalid_grant`). Contrato en `docs/api/mvp-contracts.md`.
+- Desde AUT-19, `POST /v1/portal/interactions/:id/switch-account` ("Entrar con otra cuenta") cierra la sesión central de la interacción (`endCentralSession` con `reason: 'switch_account'`), destruye la interacción y devuelve la `continuation` `/oidc/auth?<params>&prompt=login`; `GET /v1/portal/interactions/:id` suma `sessionExpired`. Contrato en `docs/api/mvp-contracts.md` ("Otra cuenta").
 - **El pipeline del kit (`.claude/pipeline.json`, hooks) se arma después del MVP.** Hasta
   entonces no hay pre-commit que proteja `main`: los agentes no commitean y nunca trabajan
   sobre `main`; commitea Juan. Los issues viven en `docs/issues/`.

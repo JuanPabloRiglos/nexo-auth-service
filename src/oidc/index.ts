@@ -33,7 +33,14 @@ export type OidcOptions = {
   clientSecretPlaceholder?: string;
 };
 
-export type InteractionContext = { uid: string; clientId: string; prompt: 'login' | 'create' };
+// AUT-19 D6: `sessionUid`/`sessionAccountId` son la Session de la librería a la que nació atada la interacción (si había).
+export type InteractionContext = {
+  uid: string;
+  clientId: string;
+  prompt: 'login' | 'create';
+  sessionUid?: string;
+  sessionAccountId?: string;
+};
 
 export type Oidc = {
   callback: () => (req: IncomingMessage, res: ServerResponse) => void;
@@ -45,7 +52,17 @@ export type Oidc = {
   getLogoutRequest(req: IncomingMessage, res: ServerResponse): Promise<LogoutRequest | undefined>;
   // Cierra la sesión central en una transacción (D7) y borra la cookie. Sirve en los dos modos del flag.
   // `false` si no había sesión con cuenta o si otro cierre ya la destruyó (nada que cerrar).
-  endCentralSession(req: IncomingMessage, res: ServerResponse, reason: 'rp_logout' | 'switch_account'): Promise<boolean>;
+  // `expectedSessionUid` (AUT-19): si la cookie trae OTRA Session distinta de esa, no se cierra nada (devuelve `false`).
+  endCentralSession(
+    req: IncomingMessage,
+    res: ServerResponse,
+    reason: 'rp_logout' | 'switch_account',
+    expectedSessionUid?: string,
+  ): Promise<boolean>;
+  // AUT-19 D1: `/oidc/auth?<params guardados en la interacción>&prompt=login`. Solo lee la interacción (nunca el request).
+  restartAuthorization(req: IncomingMessage, res: ServerResponse): Promise<string | undefined>;
+  // AUT-19 D4: destruye la interacción por su uid (después de `endCentralSession`, que la deja sin sesión).
+  destroyInteraction(uid: string): Promise<void>;
 };
 
 // AUT-20 D5: el pedido de logout pendiente que `logoutSource` dejó en la Session de la librería.
@@ -384,8 +401,16 @@ export const createOidc = (options: OidcOptions): Oidc => {
         const details = await provider.interactionDetails(req, res);
         const clientId = details?.params?.client_id;
         const prompt = details?.prompt?.name === 'create' ? 'create' : 'login';
+        const sessionUid: unknown = details?.session?.uid;
+        const sessionAccountId: unknown = details?.session?.accountId;
         return typeof details?.uid === 'string' && typeof clientId === 'string'
-          ? { uid: details.uid, clientId, prompt }
+          ? {
+              uid: details.uid,
+              clientId,
+              prompt,
+              ...(typeof sessionUid === 'string' ? { sessionUid } : {}),
+              ...(typeof sessionAccountId === 'string' ? { sessionAccountId } : {}),
+            }
           : undefined;
       } catch {
         return undefined;
@@ -416,9 +441,27 @@ export const createOidc = (options: OidcOptions): Oidc => {
         requestedAt: typeof state.requestedAt === 'number' ? state.requestedAt : null,
       };
     },
-    async endCentralSession(req, res, reason) {
+    async restartAuthorization(req, res) {
+      const details = await provider.interactionDetails(req, res).catch(() => undefined);
+      const params: unknown = details?.params;
+      if (!params || typeof params !== 'object') return undefined;
+      const query = new URLSearchParams();
+      for (const [key, value] of Object.entries(params as Record<string, unknown>)) {
+        // `prompt` se reemplaza; `id_token_hint` es de la cuenta que se abandona (la librería lo contrasta con quien entra).
+        if (key === 'prompt' || key === 'id_token_hint') continue;
+        for (const v of Array.isArray(value) ? value : [value]) if (typeof v === 'string') query.append(key, v);
+      }
+      query.set('prompt', 'login');
+      return `${new URL(config.oidc.issuer).pathname}/auth?${query.toString()}`;
+    },
+    async destroyInteraction(uid) {
+      const interaction = await provider.Interaction.find(uid);
+      await interaction?.destroy();
+    },
+    async endCentralSession(req, res, reason, expectedSessionUid) {
       const { ctx, session } = await readSession(req, res);
       if (typeof session.accountId !== 'string' || typeof session.uid !== 'string') return false;
+      if (expectedSessionUid !== undefined && session.uid !== expectedSessionUid) return false;
       const raw = req as { reqId?: string; clientIp?: string };
       const revoked = await revokeCentralSession(db, {
         sessionUid: session.uid,

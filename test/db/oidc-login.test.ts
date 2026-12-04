@@ -88,7 +88,7 @@ describe('AUT-6 login de punta a punta (lado servicio)', () => {
     const details = await browser.request(`${stack.baseUrl}/v1/portal/interactions/${interactionId}`);
     expect(details.status).toBe(200);
     expect(await details.json()).toEqual({
-      data: { interactionId, clientName: 'Brújula', mode: 'login', signupAllowed: true, homeUrl: 'http://localhost:5173/' },
+      data: { interactionId, clientName: 'Brújula', mode: 'login', signupAllowed: true, homeUrl: 'http://localhost:5173/', sessionExpired: false },
     });
 
     const login = await browser.request(`${stack.baseUrl}/v1/portal/sessions`, {
