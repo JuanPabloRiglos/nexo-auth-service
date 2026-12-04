@@ -124,6 +124,19 @@ const seedInTransaction = async (
   );
   summary.redirect_uris = `${inserted.rowCount ?? 0} created, ${seed.redirectUris.length - (inserted.rowCount ?? 0)} existing`;
 
+  // Post-logout redirect URIs (AUT-17): misma reconciliación que las redirect URIs.
+  await client.query(
+    'DELETE FROM oauth_post_logout_redirect_uris WHERE oauth_client_id = $1 AND post_logout_redirect_uri <> ALL($2::text[])',
+    [oauthClientId, seed.postLogoutRedirectUris],
+  );
+  const insertedLogout = await client.query(
+    `INSERT INTO oauth_post_logout_redirect_uris (oauth_client_id, post_logout_redirect_uri)
+     SELECT $1, uri FROM unnest($2::text[]) AS uri
+     ON CONFLICT (oauth_client_id, post_logout_redirect_uri) DO NOTHING`,
+    [oauthClientId, seed.postLogoutRedirectUris],
+  );
+  summary.post_logout_redirect_uris = `${insertedLogout.rowCount ?? 0} created, ${seed.postLogoutRedirectUris.length - (insertedLogout.rowCount ?? 0)} existing`;
+
   // User (clave: email normalizado). Un email ya tomado solo es "del seed" si ese user tiene
   // membership en el tenant del seed; si no, es de otro y se aborta.
   const emailRow = await client.query<{ user_id: string }>(

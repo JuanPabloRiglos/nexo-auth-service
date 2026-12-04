@@ -301,4 +301,33 @@ describe('seed de desarrollo', () => {
     expect(r.logs).not.toContain('alert');
     expect((await counts()).applications).toBe(0);
   });
+
+  it('AUT-17-AC3: el seed registra el default, reconcilia (solo quedan las últimas) y la vacía borra todo', async () => {
+    const uris = async () =>
+      (
+        await admin.query<{ u: string }>(
+          'SELECT post_logout_redirect_uri AS u FROM oauth_post_logout_redirect_uris ORDER BY 1',
+        )
+      ).rows.map((r) => r.u);
+
+    expect((await seed()).code).toBe(0);
+    expect(await uris()).toEqual(['http://localhost:5173/']);
+
+    expect((await seed([], seedEnv({ SEED_CLIENT_POST_LOGOUT_REDIRECT_URIS: 'https://a.example.com/x,https://b.example.com/y' }))).code).toBe(0);
+    expect(await uris()).toEqual(['https://a.example.com/x', 'https://b.example.com/y']);
+
+    expect((await seed([], seedEnv({ SEED_CLIENT_POST_LOGOUT_REDIRECT_URIS: 'https://b.example.com/y' }))).code).toBe(0);
+    expect(await uris()).toEqual(['https://b.example.com/y']);
+
+    expect((await seed([], seedEnv({ SEED_CLIENT_POST_LOGOUT_REDIRECT_URIS: '' }))).code).toBe(0);
+    expect(await uris()).toEqual([]);
+  });
+
+  it('AUT-17-AC3: una URI de vuelta inválida sale con 1 nombrando el campo, sin el valor ni tocar la base', async () => {
+    const r = await seed([], seedEnv({ SEED_CLIENT_POST_LOGOUT_REDIRECT_URIS: 'http://evil.example.com/valor-secreto' }));
+    expect(r.code).toBe(1);
+    expect(r.logs).toContain('SEED_CLIENT_POST_LOGOUT_REDIRECT_URIS');
+    expect(r.logs).not.toContain('valor-secreto');
+    expect((await counts()).applications).toBe(0);
+  });
 });

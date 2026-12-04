@@ -29,6 +29,19 @@ it('AUT-15-AC1: valida defaults y configuración de los frenos de registro', () 
   );
 });
 
+it('AUT-17-AC4: OIDC_LOGOUT_UI ausente -> library (default)', () => {
+  expect(loadConfig({ ...BASE_ENV })).toMatchObject({ ok: true, config: { oidc: { logoutUi: 'library' } } });
+});
+
+it('AUT-17-AC4: OIDC_LOGOUT_UI=portal u otro valor falla nombrando el campo, sin el valor', () => {
+  for (const bad of ['portal', 'valor-raro-xyz', '']) {
+    const errors = failed({ ...BASE_ENV, OIDC_LOGOUT_UI: bad });
+    expect(errors.map((e) => e.path)).toContain('/OIDC_LOGOUT_UI');
+    expect(JSON.stringify(errors)).not.toContain('valor-raro-xyz');
+  }
+  expect(loadConfig({ ...BASE_ENV, OIDC_LOGOUT_UI: 'library' })).toMatchObject({ ok: true });
+});
+
 const failed = (env: Record<string, string | undefined>) => {
   const result = loadConfig(env);
   if (result.ok) throw new Error('se esperaba un error de config');
@@ -97,7 +110,8 @@ describe('loadConfig', () => {
   });
 
   it('AUT-1-AC2: env completo -> config congelada con defaults', () => {
-    const result = loadConfig(VALID);
+    // OIDC_LOGOUT_UI explícito: el default lo afirma un único test (AUT-17-AC4).
+    const result = loadConfig({ ...VALID, OIDC_LOGOUT_UI: 'library' });
     if (!result.ok) throw new Error(JSON.stringify(result.errors));
     expect(result.config).toEqual({
       nodeEnv: 'test',
@@ -107,7 +121,7 @@ describe('loadConfig', () => {
       databaseUrl: VALID.DATABASE_URL,
       dbPoolMax: 10,
       dbStatementTimeoutMs: 2000,
-      oidc: { issuer: VALID.OIDC_ISSUER, jwks: JSON.parse(VALID.OIDC_JWKS as string), cookieKeys: [VALID.OIDC_COOKIE_KEYS] },
+      oidc: { issuer: VALID.OIDC_ISSUER, jwks: JSON.parse(VALID.OIDC_JWKS as string), cookieKeys: [VALID.OIDC_COOKIE_KEYS], logoutUi: 'library' },
       login: { emailLimit: 5, ipLimit: 30, windowS: 900 },
       hash: { concurrency: 3, queue: 16 },
       requestLimitPerMin: 300,

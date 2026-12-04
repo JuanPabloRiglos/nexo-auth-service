@@ -16,6 +16,7 @@ export type SeedConfig = Readonly<{
   homeUrl: string | null;
   clientId: string;
   redirectUris: readonly string[];
+  postLogoutRedirectUris: readonly string[];
   userEmail: string;
   userPassword: string;
 }>;
@@ -36,6 +37,8 @@ const SeedEnvSchema = Type.Object({
   SEED_APP_HOME_URL: Type.Optional(Type.String()),
   SEED_CLIENT_ID: Type.String({ pattern: '^[A-Za-z0-9._~-]+$' }),
   SEED_CLIENT_REDIRECT_URIS: Type.String({ minLength: 1 }),
+  // AUT-17 D3: opcional. Ausente = origen de la primera redirect URI + "/"; vacía = ninguna.
+  SEED_CLIENT_POST_LOGOUT_REDIRECT_URIS: Type.Optional(Type.String()),
   SEED_USER_EMAIL: Type.String({ minLength: 1 }),
   // minLength/maxLength de ajv cuentan code points; FR-04 no recorta (sin trim).
   SEED_USER_PASSWORD: Type.String({ minLength: 15, maxLength: 128 }),
@@ -103,6 +106,23 @@ export const loadSeedConfig = (env: Env): LoadSeedConfigResult => {
     }
   }
 
+  // AUT-17 D3: ausente -> origen de la primera redirect URI (ya validada) + "/"; vacía -> ninguna.
+  let postLogoutRedirectUris: string[] = [];
+  if (input.SEED_CLIENT_POST_LOGOUT_REDIRECT_URIS === undefined) {
+    const first = redirectUris[0];
+    if (first !== undefined && checkRedirectUri(first)) postLogoutRedirectUris = [`${new URL(first).origin}/`];
+  } else {
+    postLogoutRedirectUris = input.SEED_CLIENT_POST_LOGOUT_REDIRECT_URIS.split(',')
+      .map((uri) => uri.trim())
+      .filter((uri) => uri !== '');
+    if (!postLogoutRedirectUris.every(checkRedirectUri)) {
+      errors.push({
+        path: '/SEED_CLIENT_POST_LOGOUT_REDIRECT_URIS',
+        reason: 'must be absolute https (or http on localhost) URIs without fragment or wildcard',
+      });
+    }
+  }
+
   const userEmail = normalizeEmail(input.SEED_USER_EMAIL ?? '');
   if (input.SEED_USER_EMAIL !== undefined && input.SEED_USER_EMAIL !== '' && !userEmail.includes('@')) {
     errors.push({ path: '/SEED_USER_EMAIL', reason: 'must be an email address' });
@@ -121,6 +141,7 @@ export const loadSeedConfig = (env: Env): LoadSeedConfigResult => {
       homeUrl,
       clientId: input.SEED_CLIENT_ID as string,
       redirectUris: Object.freeze([...new Set(redirectUris)]),
+      postLogoutRedirectUris: Object.freeze([...new Set(postLogoutRedirectUris)]),
       userEmail,
       userPassword: input.SEED_USER_PASSWORD as string,
     }),

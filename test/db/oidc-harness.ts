@@ -67,6 +67,8 @@ export const startStack = async (options: StackOptions = {}): Promise<Stack> => 
     OIDC_ISSUER: `http://127.0.0.1:${port}/oidc`,
     OIDC_JWKS: keys.jwks,
     OIDC_COOKIE_KEYS: keys.cookieKeys,
+    // AUT-17 AC4: explícito, ningún test db se apoya en que falte.
+    OIDC_LOGOUT_UI: 'library',
     MAIL_SMTP_URL: 'smtp://127.0.0.1:1025',
     MAIL_FROM: 'Nexo <no-reply@nexo.localhost>',
     SIGNUP_CODE_KEY: keys.signupCodeKey,
