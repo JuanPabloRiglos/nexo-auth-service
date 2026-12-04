@@ -55,7 +55,7 @@ describe('applications.home_url (AUT-7)', () => {
 
   it('AUT-7-AC1: down quita la columna y el constraint; up de nuevo los recrea', async () => {
     await client.query('TRUNCATE applications CASCADE');
-    await db.migrate('down', 3); // Primero AUT-16 (auditoría), AUT-17 y luego AUT-7.
+    await db.migrate('down', 4); // Primero AUT-21, AUT-16 (auditoría), AUT-17 y luego AUT-7.
     const cols = await client.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'applications' AND column_name = 'home_url'");
     expect(cols.rowCount).toBe(0);
     const cons = await client.query("SELECT 1 FROM pg_constraint WHERE conname = 'applications_home_url_check'");

@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import Provider, { errors, interactionPolicy } from 'oidc-provider';
 
 import { authorizeClient } from '../access/authorize-client.ts';
+import { ensureOpenAccess } from '../access/open-access.ts';
 import { recordAuditEvent } from '../audit/audit-events.ts';
 import { describeRequestError } from '../observability/logger.ts';
 import { auditIp } from '../security/client-ip.ts';
@@ -111,12 +112,43 @@ export const createOidc = (options: OidcOptions): Oidc => {
     new interactionPolicy.Check(
       'nexo_session',
       'central session is missing, expired or has no access to this client',
+      // AUT-21 AC6b: con `prompt=none` el error a la app es `login_required` (sin esto la librería manda interaction_required).
+      'login_required',
       async (ctx: any) => {
         const { NO_NEED_TO_PROMPT, REQUEST_PROMPT } = interactionPolicy.Check;
         const session = ctx.oidc.session;
         const accountId = session?.accountId;
         if (!accountId) return NO_NEED_TO_PROMPT;
-        if (!(await authorizeClient(db, accountId, ctx.oidc.client.clientId))) return REQUEST_PROMPT;
+        const clientId: string = ctx.oidc.client.clientId;
+        if (!(await authorizeClient(db, accountId, clientId))) {
+          // AUT-21 D3: sin acceso. Solo con la sesión central válida (touch: false) y fuera del login recién hecho
+          // (D2 ya sumó la app) se intenta el alta silenciosa en una app abierta; después `authorizeClient` decide.
+          if (ctx.oidc.result?.login) return REQUEST_PROMPT;
+          // Reautenticación pedida (`prompt=login`, `max_age` vencido o `id_token_hint` de otra cuenta): no hay alta
+          // silenciosa; la persona pasa por el login y D2 hace el alta con `via: 'password'`.
+          const hint = ctx.oidc.entities?.IdTokenHint?.payload?.sub;
+          const maxAge = ctx.oidc.params?.max_age;
+          if (
+            ctx.oidc.promptPending('login')
+            || (maxAge !== undefined && session.past(maxAge))
+            || (hint !== undefined && hint !== accountId)
+          ) return REQUEST_PROMPT;
+          if (!(await isSsoSessionValid(db, { uid: session.uid, userId: accountId, now: new Date(), touch: false }))) {
+            return REQUEST_PROMPT;
+          }
+          // D3b: `reqId` y `clientIp` los copia el hook onRequest de app.ts; nunca `ctx.ip` (proxy = true).
+          const reqId: string = ctx.req?.reqId ?? 'req_unknown';
+          const ip = typeof ctx.req?.clientIp === 'string' ? auditIp(ctx.req.clientIp) : null;
+          await ensureOpenAccess(db, accountId, clientId, { requestId: reqId, ip, via: 'sso' });
+          if (!(await authorizeClient(db, accountId, clientId))) return REQUEST_PROMPT;
+          // `loadGrant` de la librería corrió ANTES de este Check, sin acceso: dejó un Grant vacío y la autorización
+          // terminaría en access_denied. Con el acceso ya sumado se recarga el Grant (mismo `loadExistingGrant`).
+          const grant = await loadExistingGrant(ctx);
+          if (!grant) return REQUEST_PROMPT;
+          ctx.oidc.session.ensureClientContainer(clientId);
+          ctx.oidc.session.grantIdFor(clientId, grant.jti);
+          ctx.oidc.entity('Grant', grant);
+        }
         const now = new Date();
         if (ctx.oidc.result?.login) {
           await createSsoSession(db, { userId: accountId, uid: session.uid, now });

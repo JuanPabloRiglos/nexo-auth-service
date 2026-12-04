@@ -36,7 +36,7 @@ describe('AUT-7 sin acceso: señal explícita para el Portal', () => {
     await stack.db.query("UPDATE application_accesses SET status = 'active'");
     await stack.db.query("UPDATE applications SET status = 'active'");
     await stack.db.query("UPDATE tenants SET status = 'active'");
-    await stack.db.query('UPDATE applications SET home_url = $1', ['http://localhost:5173/']);
+    await stack.db.query('UPDATE applications SET home_url = $1, self_signup = true', ['http://localhost:5173/']);
     await stack.db.query('TRUNCATE oidc_payloads, sso_sessions, login_throttle, audit_events');
   });
 
@@ -50,7 +50,8 @@ describe('AUT-7 sin acceso: señal explícita para el Portal', () => {
   // que tampoco ahí vuelve a la app con error=access_denied.
   const deniers: [string, string[], boolean][] = [
     ['access suspendido', ["UPDATE application_accesses SET status = 'suspended'"], true],
-    ['sin access', ['DELETE FROM application_accesses'], true],
+    // AUT-21 AC12: Brújula (seed) es abierta; "sin access" solo es denied en una app cerrada.
+    ['sin access', ['UPDATE applications SET self_signup = false', 'DELETE FROM application_accesses'], true],
     ['membresía suspendida', ["UPDATE memberships SET status = 'suspended'"], true],
     ['app suspendida', ["UPDATE applications SET status = 'suspended'"], false],
     ['tenant suspendido', ["UPDATE tenants SET status = 'suspended'"], false],
@@ -96,6 +97,8 @@ describe('AUT-7 sin acceso: señal explícita para el Portal', () => {
   });
 
   it('AUT-7-AC2: user sin membresía ni access (cuenta de otro tenant) -> denied', async () => {
+    // AUT-21 AC12: cerrada solo en este caso (afterEach la restaura).
+    await stack.db.query('UPDATE applications SET self_signup = false');
     await createUser(stack, { email: 'otro@example.com', password: PASSWORD });
     const browser = new Browser();
     const uid = await startInteraction(stack, browser);

@@ -12,7 +12,8 @@ export type AuditAction =
   | 'auth.refresh.reuse_detected'
   | 'auth.logout'
   | 'auth.user.suspended'
-  | 'auth.user.reactivated';
+  | 'auth.user.reactivated'
+  | 'auth.access.self_granted';
 
 export type AuditEvent = {
   action: AuditAction;
@@ -34,6 +35,8 @@ export type AuditEvent = {
     access?: 'granted' | 'denied';
     addedAccess?: boolean;
     accountExists?: boolean;
+    // AUT-21 D4: camino por el que una app abierta sumó el acceso (AUT-18 suma 'cli').
+    via?: 'password' | 'sso';
   };
 };
 

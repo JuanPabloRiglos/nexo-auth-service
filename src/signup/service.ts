@@ -1,12 +1,12 @@
-import type { PoolClient } from 'pg';
 import { authorizeClient, findApplicationSignupInfo, type Queryable } from '../access/authorize-client.ts';
+import { linkApplication } from '../access/link-application.ts';
 import { recordAuditEvent } from '../audit/audit-events.ts';
 import { auditEmailHash } from '../identity/email.ts';
 import type { HashLimiter } from '../identity/hash-limiter.ts';
 import { hashPassword } from '../identity/password.ts';
 import type { Mailer } from '../mail/mailer.ts';
-import type { Db } from '../shared/db.ts';
-import { createSignupUser, findSignupUser, linkApplication, listOtherApps } from './accounts.ts';
+import { transaction, type Db } from '../shared/db.ts';
+import { createSignupUser, findSignupUser, listOtherApps } from './accounts.ts';
 import {
   consumeChallenge, findLiveChallenge, insertChallenge, listSupersededCodes, lockIssuance, markVerified,
   MAX_ATTEMPTS, PROFILE_S, readPendingAttempts, RESEND_S, reserveAttempt, supersedeChallenge, type Challenge,
@@ -19,22 +19,6 @@ import { profileDetails, signupEmail } from './policy.ts';
 export type SignupContext = { uid: string; clientId: string; requestId: string; ip: string | null };
 
 type SignupDeps = { db: Db; mailer: Mailer; codeKey: string; clock: () => Date; hashLimiter: HashLimiter };
-
-const transaction = async <T>(db: Db, run: (client: PoolClient) => Promise<T>): Promise<T> => {
-  const client = await db.connect();
-  let discard = false;
-  try {
-    await client.query('BEGIN');
-    const result = await run(client);
-    await client.query('COMMIT');
-    return result;
-  } catch (error) {
-    await client.query('ROLLBACK').catch(() => { discard = true; });
-    throw error;
-  } finally {
-    client.release(discard);
-  }
-};
 
 const hashMetadata = (ctx: SignupContext, email: string) => ({
   emailHash: auditEmailHash(email),

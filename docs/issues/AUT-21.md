@@ -91,5 +91,10 @@ la app igual que el código: Membership + ApplicationAccess, si faltan, en una t
   d9 matiza AUTH-003 y declara el supuesto), I3 (D3b), I4 (D4 y orden con AUT-18), I5 (AC9 a AC11), M1 (AC12), M2 (D1),
   M3 (nota para AUT-19).
 - 2026-12-04: re-control de Fable APPROVED con M4 (AC11 con `X-Forwarded-For` de dos valores) y M5 (autoría en d9), aplicados.
+- 2026-12-04: implementado (back-bd) y corregido tras la revisión de Opus (guarda de reautenticación, ver Desvíos).
 
 ## Desvíos respecto del issue
+
+- **Recarga del Grant en el `Check` (D3).** En oidc-provider 9.15.1 `loadGrant` corre ANTES que las policies: sin acceso deja un Grant vacío y la autorización termina en `access_denied` ("no scope was granted"). Tras el alta silenciosa el `Check` recarga el Grant con `loadExistingGrant` (`ensureClientContainer`, `grantIdFor`, `entity('Grant')`).
+- **`login_required` (AC6b).** El `Check` `nexo_session` pasa `'login_required'` como error; sin eso la librería responde `interaction_required` con `prompt=none`. Cambia también ese error para sesión vencida o sin acceso.
+- **Guarda de reautenticación (revisión).** Si el request pide reautenticar (`prompt=login`, `max_age` vencido o `id_token_hint` de otra cuenta) el `Check` devuelve `REQUEST_PROMPT` sin alta silenciosa; el alta la hace D2 con `via: 'password'` tras el login.
