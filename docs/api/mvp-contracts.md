@@ -77,7 +77,7 @@ Todos los campos de ejemplo son propuestas del contrato NEXO, no extensiones al 
 | `POST /v1/password-recovery-requests` | `email`, `Idempotency-Key?` | `{data:{accepted:true}}`; 202, respuesta constante |
 | `POST /v1/password-recoveries` | `token`, `newPassword` | 204; rota credential y revoca grants/sesiones |
 | `POST /v1/platform/tenants` | `name` | `{data:{tenant:{id,status}}}`; 201 |
-| `PATCH /v1/platform/tenants/{tenantId}` | `status` (`active`/`suspended`) | `{data:{tenant:{id,status,updatedAt}}}`; 200 |
+| `PATCH /v1/platform/tenants/{tenantId}` | `status` (`active`/`suspended`) (en el MVP no hay endpoint: es CLI, `pnpm user:suspend`/`user:reactivate`, AUT-18) | `{data:{tenant:{id,status,updatedAt}}}`; 200 |
 | `POST /v1/platform/tenants/{tenantId}/applications` | `name`, `slug` | `{data:{application:{id,tenantId,status}}}`; 201 |
 | `PATCH /v1/platform/tenants/{tenantId}/applications/{applicationId}` | `status` (`active`/`suspended`) | `{data:{application:{id,tenantId,status,updatedAt}}}`; 200 |
 | `POST /v1/platform/tenants/{tenantId}/applications/{applicationId}/clients` | `name`, `clientType`, `redirectUris[]`, `postLogoutRedirectUris[]` | `{data:{client:{clientId,applicationId,clientType,status},clientSecret?}}`; 201 |

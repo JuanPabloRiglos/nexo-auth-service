@@ -85,5 +85,6 @@ Tokens expirados se limpian por job con ventana de seguridad; tokens consumidos 
 ## Actualización AUT-6
 
 - `oidc_payloads` (kind, id_hash SHA-256 bytea, payload jsonb sin jti, grant_id, uid, expires_at, consumed_at): adapter de la librería; resuelve `oauth_authorizations` y `authorization_codes` en S1 (no se crean esas tablas).
+- `oidc_payloads.account_id` (AUT-18, text, índice parcial `WHERE account_id IS NOT NULL`): cuenta dueña del payload (raíz `accountId`; en la Interaction, `result.login.accountId` y si no `session.accountId`). Suspensión (AUT-18): en una transacción, `FOR UPDATE` del user, `status=suspended`, `security_version+1`, `sso_sessions` revocadas (`security_version`) y `DELETE FROM oidc_payloads WHERE account_id = user`; reactivar solo vuelve `status=active` y no revive nada.
 - Logout central (AUT-20): `revokeCentralSession` (`src/oidc/revocation.ts`) borra en UNA transacción los payloads de los Grants de la sesión, los `Grant` y la `Session` de `oidc_payloads`, pone `sso_sessions.revoke_reason = 'logout'` y registra `auth.logout` (`metadata: { clientId: string | null, reason: 'rp_logout' | 'switch_account' }`). El commit es `t0`.
 - `sso_sessions` agrega `oidc_session_uid` y `revoke_reason` (expired, reauthenticated, logout, security_version); UNIQUE parcial por uid vigente.

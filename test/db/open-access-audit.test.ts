@@ -38,7 +38,7 @@ describe('migración open-access-audit (AUT-21 D0)', () => {
 
   it('AUT-21-D0: el down vuelve a la lista de AUT-16 y el up la restaura', async () => {
     await client.query('TRUNCATE audit_events');
-    await db.migrate('down');
+    await db.migrate('down', 2); // Primero AUT-18, luego esta.
     expect((await failure('auth.access.self_granted'))?.code).toBe('23514');
     await insert('auth.user.reactivated');
     await client.query('TRUNCATE audit_events');

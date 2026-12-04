@@ -17,6 +17,14 @@ export type CentralRevocation = {
   ip: string | null;
 };
 
+// AUT-18 D3: borra TODO lo renovable de una persona (Session, Grants, codes, tokens, Interactions con el login
+// resuelto) por la columna `account_id`. Corre dentro de la transacción del llamador (la suspensión). Devuelve
+// cuántas filas borró.
+export const revokeAccount = async (client: Pick<Db, 'query'>, userId: string): Promise<number> => {
+  const res = await client.query('DELETE FROM oidc_payloads WHERE account_id = $1', [userId]);
+  return res.rowCount ?? 0;
+};
+
 // Devuelve false si la Session ya no existía (otro cierre ganó): nada que revocar ni auditar, ROLLBACK.
 export const revokeCentralSession = async (db: Db, params: CentralRevocation): Promise<boolean> => {
   const { sessionUid, grantIds, userId, reason, clientId, now, requestId, ip } = params;

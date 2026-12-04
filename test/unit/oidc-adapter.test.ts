@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 
-import { hashId, toStoredPayload } from '../../src/oidc/adapter.ts';
+import { accountIdOf, hashId, toStoredPayload } from '../../src/oidc/adapter.ts';
 
 describe('adapter de oidc-provider (T4)', () => {
   it('AUT-6-AC6: el id se guarda como SHA-256 de 32 bytes', () => {
@@ -23,5 +23,14 @@ describe('adapter de oidc-provider (T4)', () => {
     expect(interaction.session).toEqual({ accountId: 'u1', uid: 's1' });
     expect(payload.session.cookie).toBe('cookie-de-sesion'); // no muta el original
     expect(JSON.stringify(toStoredPayload('Session', payload))).toContain('cookie-de-sesion');
+  });
+});
+
+describe('AUT-18 accountIdOf', () => {
+  it('AUT-18-AC5: raíz, result.login y session; con cambio de cuenta gana result.login; sin cuenta null', () => {
+    expect(accountIdOf({ accountId: 'r', session: { accountId: 's' } })).toBe('r');
+    expect(accountIdOf({ session: { accountId: 'A' }, result: { login: { accountId: 'B' } } })).toBe('B');
+    expect(accountIdOf({ session: { accountId: 'A' } })).toBe('A');
+    expect(accountIdOf({ iss: 'x' })).toBeNull();
   });
 });

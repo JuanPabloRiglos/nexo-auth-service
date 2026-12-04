@@ -36,6 +36,7 @@ repo son la verdad técnica.
   tanda de AUP-14: `src/shared/config.ts`, `.env.example` y el unit `AUT-17-AC4`, y después `pnpm test`.
 - Desde AUT-16, el canje del code devuelve `refresh_token` (rotación en cada uso, sin `offline_access`, tope de 8 h; reuse revoca la
   familia y audita `auth.refresh.reuse_detected`; cualquier falla es `400 invalid_grant`). Contrato en `docs/api/mvp-contracts.md`.
+- Desde AUT-18, `pnpm user:suspend <email>` / `pnpm user:reactivate <email>` (`src/cli/user-status.ts`, lógica en `src/identity/user-status.ts`) suspenden o reactivan a una persona; suspender borra todo lo suyo de `oidc_payloads` (columna `account_id`) y revoca sus `sso_sessions`; reactivar no revive nada.
 - **El pipeline del kit (`.claude/pipeline.json`, hooks) se arma después del MVP.** Hasta
   entonces no hay pre-commit que proteja `main`: los agentes no commitean y nunca trabajan
   sobre `main`; commitea Juan. Los issues viven en `docs/issues/`.

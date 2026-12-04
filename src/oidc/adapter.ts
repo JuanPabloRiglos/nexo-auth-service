@@ -29,6 +29,12 @@ export const toStoredPayload = (kind: string, payload: Payload): Payload => {
   return rest;
 };
 
+// AUT-18 D2: la cuenta de un payload. Session, Grant, code y tokens la llevan en la raíz; la Interaction, en
+// `result.login` (el login ya se resolvió: manda, es la cuenta que va a autorizar, también con cambio de cuenta) o, si no, en
+// `session` (había sesión). Sin cuenta (ReplayDetection...): null.
+export const accountIdOf = (payload: Payload): string | null =>
+  payload.accountId ?? payload.result?.login?.accountId ?? payload.session?.accountId ?? null;
+
 // Adapter de payloads (T4): tabla única `oidc_payloads`. Garantías que la librería NO da:
 //  - `consume()` atómico: ignora el retorno, así que perder la carrera tira InvalidGrant (fila ausente: sin revocar);
 //  - perder esa carrera revoca la familia (Grant + tokens).
@@ -47,11 +53,11 @@ class PayloadAdapter {
   async upsert(id: string, payload: Payload, expiresIn: number): Promise<void> {
     const expiresAt = new Date(Date.now() + expiresIn * 1000);
     await this.#db.query(
-      `INSERT INTO oidc_payloads (kind, id_hash, payload, grant_id, uid, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO oidc_payloads (kind, id_hash, payload, grant_id, uid, expires_at, account_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        ON CONFLICT (kind, id_hash) DO UPDATE SET
          payload = EXCLUDED.payload, grant_id = EXCLUDED.grant_id, uid = EXCLUDED.uid,
-         expires_at = EXCLUDED.expires_at`,
+         expires_at = EXCLUDED.expires_at, account_id = EXCLUDED.account_id`,
       [
         this.#kind,
         hashId(id),
@@ -59,6 +65,7 @@ class PayloadAdapter {
         payload.grantId ?? null,
         payload.uid ?? null,
         expiresAt,
+        accountIdOf(payload),
       ],
     );
   }
