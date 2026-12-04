@@ -3,7 +3,7 @@
 **Estado:** PROPUESTO — decidido en conversación por Juan el 2026-12-03; pasa a ACORDADO cuando Juan apruebe AUT-14.
 **Fecha:** 2026-12-03
 **Categoría:** Alcance y seguridad
-**Reemplaza parcialmente:** AUTH-009, decisión 2 ("No hay registro público") y la alternativa "Registro público: pospuesto". El resto de AUTH-009 sigue vigente.
+**Matiza:** AUTH-003 (decisión 9: en apps abiertas la sesión central da acceso). **Reemplaza parcialmente:** AUTH-009, decisión 2 ("No hay registro público") y la alternativa "Registro público: pospuesto". El resto de AUTH-009 sigue vigente.
 
 ## Contexto
 
@@ -45,6 +45,18 @@ Los dos riesgos que motivaron AUTH-009 siguen ahí:
    `create: {}` además de `login`; si no, la librería vuelve a pedir el prompt (verificado ejecutando `oidc-provider` 9.15.1).
 8. **Mail por un puerto `Mailer`** con adaptador SMTP. En local, Mailpit (SMTP en `127.0.0.1:1025`, bandeja web en
    `127.0.0.1:8025`) en el mismo `docker compose`. El mail se manda **después** de persistir el desafío.
+9. **En una app abierta nadie aprueba el acceso** (decisión de Juan, 04/12; la implementa AUT-21). Si la Application
+   tiene `self_signup`, cualquier cuenta Nexo **activa** que entra a esa app recibe la Membership y el ApplicationAccess
+   que le falten, igual que el camino por código del punto 4. Vale también para el login con contraseña y para el SSO
+   (sesión de Nexo ya abierta desde otra app). Lo que **no** cambia: un ApplicationAccess o una Membership que ya existen
+   y están suspendidos no se reactivan solos (la app o el operador cortaron ese acceso a propósito), y una app sin
+   `self_signup` sigue mostrando "Sin acceso". Cada alta automática se audita (`auth.access.self_granted`).
+   **Matiza AUTH-003** (3.3, punto 6 y "Un User autenticado no obtiene automáticamente acceso a todas las Applications"):
+   la sesión central sigue sin dar acceso a las apps **cerradas**, pero en una app abierta sí lo da, sin ninguna acción de
+   la persona (alta silenciosa por SSO, también con `prompt=none`; decisión del orquestador, pendiente de confirmación de Juan). **Supuesto:** `self_signup` solo lo prende el
+   operador de plataforma, en apps propias de confianza. Una página que lleve el navegador a `/oidc/auth` de una app
+   abierta crea la Membership y le entrega a esa app `sub`, email y nombre, pero el `code` solo viaja a su `redirect_uri`
+   registrada: el tercero no obtiene nada. Antes de dejar que un tenant externo prenda `self_signup` (S3), revisar.
 
 ## Consecuencias
 
