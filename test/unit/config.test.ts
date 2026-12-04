@@ -33,13 +33,18 @@ it('AUT-17-AC4: OIDC_LOGOUT_UI ausente -> library (default)', () => {
   expect(loadConfig({ ...BASE_ENV })).toMatchObject({ ok: true, config: { oidc: { logoutUi: 'library' } } });
 });
 
-it('AUT-17-AC4: OIDC_LOGOUT_UI=portal u otro valor falla nombrando el campo, sin el valor', () => {
-  for (const bad of ['portal', 'valor-raro-xyz', '']) {
+it('AUT-17-AC4: OIDC_LOGOUT_UI con un valor inválido falla nombrando el campo, sin el valor', () => {
+  for (const bad of ['valor-raro-xyz', '']) {
     const errors = failed({ ...BASE_ENV, OIDC_LOGOUT_UI: bad });
     expect(errors.map((e) => e.path)).toContain('/OIDC_LOGOUT_UI');
     expect(JSON.stringify(errors)).not.toContain('valor-raro-xyz');
   }
   expect(loadConfig({ ...BASE_ENV, OIDC_LOGOUT_UI: 'library' })).toMatchObject({ ok: true });
+});
+
+it('AUT-20-AC8: OIDC_LOGOUT_UI=portal es válido y no cambia el default', () => {
+  expect(loadConfig({ ...BASE_ENV, OIDC_LOGOUT_UI: 'portal' })).toMatchObject({ ok: true, config: { oidc: { logoutUi: 'portal' } } });
+  expect(loadConfig({ ...BASE_ENV })).toMatchObject({ ok: true, config: { oidc: { logoutUi: 'library' } } });
 });
 
 const failed = (env: Record<string, string | undefined>) => {

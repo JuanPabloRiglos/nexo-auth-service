@@ -1,3 +1,4 @@
+import type { Queryable } from '../access/authorize-client.ts';
 import type { Db } from '../shared/db.ts';
 
 // T5/T6: sesión central. Las 8 h absolutas y los 30 min de inactividad son constantes de la app;
@@ -81,7 +82,7 @@ export const isSsoSessionValid = async (
 
 // Al destruirse la Session de la librería (evento `session.destroyed`, T1).
 export const revokeSsoSession = async (
-  db: Db,
+  db: Queryable,
   params: { uid: string; reason: SsoRevokeReason; now: Date },
 ): Promise<void> => {
   await db.query(

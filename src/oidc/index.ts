@@ -10,6 +10,7 @@ import type { AuthConfig } from '../shared/config.ts';
 import { describeDbError, type Db } from '../shared/db.ts';
 import { createSsoSession, isSsoSessionValid, revokeSsoSession, SSO_ABSOLUTE_MS } from '../sessions/sso-sessions.ts';
 import { compareClientSecretFromDb, createAdapterFactory, type AdapterHooks } from './adapter.ts';
+import { revokeCentralSession } from './revocation.ts';
 
 // Único módulo que importa `oidc-provider` (regla de lint). Expone el provider como callback
 // de Koa y una fachada chica para el Portal: getInteraction, finishLogin, denyInteraction.
@@ -39,9 +40,33 @@ export type Oidc = {
   // Devuelven la ruta relativa de resume (`/oidc/auth/<uid>`), nunca el redirect_uri de la app.
   finishLogin(req: IncomingMessage, res: ServerResponse, userId: string): Promise<string>;
   denyInteraction(req: IncomingMessage, res: ServerResponse, error: 'access_denied'): Promise<string>;
+  // Con una Session de la librería con cuenta y un pedido pendiente (`state.secret`); si no, `undefined`. No consulta `sso_sessions`.
+  getLogoutRequest(req: IncomingMessage, res: ServerResponse): Promise<LogoutRequest | undefined>;
+  // Cierra la sesión central en una transacción (D7) y borra la cookie. Sirve en los dos modos del flag.
+  // `false` si no había sesión con cuenta o si otro cierre ya la destruyó (nada que cerrar).
+  endCentralSession(req: IncomingMessage, res: ServerResponse, reason: 'rp_logout' | 'switch_account'): Promise<boolean>;
+};
+
+// AUT-20 D5: el pedido de logout pendiente que `logoutSource` dejó en la Session de la librería.
+export type LogoutRequest = {
+  accountId: string;
+  sessionUid: string;
+  grantIds: string[];
+  clientId: string | null;
+  postLogoutRedirectUri: string | null;
+  state: string | null;
+  hinted: boolean;
+  requestedAt: number | null;
 };
 
 export const resourceFor = (applicationId: string): string => `urn:nexo:app:${applicationId}`;
+
+// Grants de las apps que esta sesión autorizó (D5).
+const grantIdsOf = (session: { authorizations?: Record<string, { grantId?: unknown }> }): string[] =>
+  Object.values(session.authorizations ?? {}).flatMap((a) => (typeof a?.grantId === 'string' ? [a.grantId] : []));
+
+// Opciones de la cookie de sesión (`cookies.long`): las usa el provider y el borrado de `endCentralSession`.
+const SESSION_COOKIE_OPTIONS = { httpOnly: true, sameSite: 'lax', path: '/' } as const;
 
 const epoch = (): number => Math.floor(Date.now() / 1000);
 
@@ -191,7 +216,7 @@ export const createOidc = (options: OidcOptions): Oidc => {
     cookies: {
       names: { session: '__Host-nexo_session' },
       keys: [...config.oidc.cookieKeys],
-      long: { httpOnly: true, sameSite: 'lax', path: '/' },
+      long: SESSION_COOKIE_OPTIONS,
       short: { httpOnly: true, sameSite: 'lax', path: '/v1/portal' },
     },
     interactions: {
@@ -210,7 +235,35 @@ export const createOidc = (options: OidcOptions): Oidc => {
       revocation: { enabled: false },
       introspection: { enabled: false },
       encryption: { enabled: false },
-      rpInitiatedLogout: { enabled: true },
+      // AUT-20 D1/D2/D6: con `portal` el logout lo muestra el Portal; con `library`, las páginas de la librería.
+      rpInitiatedLogout:
+        config.oidc.logoutUi === 'portal'
+          ? {
+              enabled: true,
+              logoutSource: async (ctx: any) => {
+                const session = ctx.oidc.session;
+                const hint = ctx.oidc.entities.IdTokenHint?.payload;
+                // D2: el hint ata el cierre a ESTA sesión: misma persona, emitido después del login y para una app
+                // que esta sesión autorizó (el `id_token` no trae `sid`).
+                const hinted =
+                  !!hint &&
+                  typeof hint.aud === 'string' &&
+                  hint.sub === session.accountId &&
+                  typeof hint.iat === 'number' &&
+                  typeof session.loginTs === 'number' &&
+                  hint.iat >= session.loginTs &&
+                  Object.prototype.hasOwnProperty.call(session.authorizations ?? {}, hint.aud);
+                session.state.requestedAt = epoch();
+                session.state.hinted = hinted;
+                ctx.status = 303;
+                ctx.redirect('/salir');
+              },
+              postLogoutSuccessSource: async (ctx: any) => {
+                ctx.status = 303;
+                ctx.redirect('/sesion-cerrada');
+              },
+            }
+          : { enabled: true },
       resourceIndicators: {
         enabled: true,
         defaultResource: async (_ctx: unknown, client: { clientId: string }, oneOf?: string) => {
@@ -285,6 +338,11 @@ export const createOidc = (options: OidcOptions): Oidc => {
     log.error({ reqId: ctx.req.reqId, oidcError: describeRequestError(err) }, 'oidc server_error'),
   );
 
+  const readSession = async (req: IncomingMessage, res: ServerResponse): Promise<{ ctx: any; session: any }> => {
+    const ctx = provider.createContext(req, res);
+    return { ctx, session: await provider.Session.get(ctx) };
+  };
+
   const toPath = (returnTo: string): string => new URL(returnTo, config.oidc.issuer).pathname;
 
   return {
@@ -308,6 +366,42 @@ export const createOidc = (options: OidcOptions): Oidc => {
           ? { login: { accountId: userId, remember: true }, create: {} }
           : { login: { accountId: userId, remember: true } };
       return toPath(await provider.interactionResult(req, res, result));
+    },
+    async getLogoutRequest(req, res) {
+      const { session } = await readSession(req, res);
+      const state = session.state;
+      if (typeof session.accountId !== 'string' || typeof session.uid !== 'string') return undefined;
+      if (!state || typeof state.secret !== 'string') return undefined;
+      const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+      return {
+        accountId: session.accountId,
+        sessionUid: session.uid,
+        grantIds: grantIdsOf(session),
+        clientId: str(state.clientId),
+        postLogoutRedirectUri: str(state.postLogoutRedirectUri),
+        state: str(state.state),
+        hinted: state.hinted === true,
+        requestedAt: typeof state.requestedAt === 'number' ? state.requestedAt : null,
+      };
+    },
+    async endCentralSession(req, res, reason) {
+      const { ctx, session } = await readSession(req, res);
+      if (typeof session.accountId !== 'string' || typeof session.uid !== 'string') return false;
+      const raw = req as { reqId?: string; clientIp?: string };
+      const revoked = await revokeCentralSession(db, {
+        sessionUid: session.uid,
+        grantIds: grantIdsOf(session),
+        userId: session.accountId,
+        reason,
+        clientId: typeof session.state?.clientId === 'string' ? session.state.clientId : null,
+        now: new Date(),
+        requestId: raw.reqId ?? 'req_unknown',
+        // Nunca `ctx.ip`: con `proxy = true` toma cualquier X-Forwarded-For del cliente.
+        ip: typeof raw.clientIp === 'string' ? auditIp(raw.clientIp) : null,
+      });
+      if (!revoked) return false;
+      ctx.cookies.set(provider.cookieName('session'), null, SESSION_COOKIE_OPTIONS);
+      return true;
     },
     async denyInteraction(req, res, error) {
       return toPath(

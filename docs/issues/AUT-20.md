@@ -206,3 +206,14 @@ Sin sesión central (ya vencida o cerrada), la librería no pasa por `/salir`: a
   Service no cambia. Crítica de Fable (CHANGES REQUIRED, liviano) aplicada: cookie efímera de salida, POST con `Origin`.
 
 ## Desvíos respecto del issue
+
+- 2026-12-04: implementado (back-bd). `revocation.ts` recibe además `ip` (auditoría con `ctx.req.clientIp`, nunca `ctx.ip`; AC2 afirma
+  `203.0.113.7` con `X-Forwarded-For: 198.51.100.1, 203.0.113.7`). `endCentralSession` devuelve `boolean` (false sin sesión con cuenta) y el
+  `redirectTo` (D9) lo arma la ruta con el pedido leído antes; `getLogoutRequest` no filtra por vencimiento (D4 lo aplica la ruta).
+  `revokeSsoSession` ahora acepta `Queryable` para correr dentro de la transacción. Con `library` las rutas se registran igual y dan 404.
+  Test AUT-17-AC4 de valores inválidos: `portal` deja de ser inválido (el unit del default no cambia).
+- 2026-12-04: ajustes de la revisión (APPROVED): `revokeCentralSession` borra primero la `Session` y con `rowCount` 0 hace ROLLBACK y devuelve
+  `false` (`endCentralSession` también), así dos POST simultáneos dan [200, 404] y una sola fila `auth.logout`. Constante `SESSION_COOKIE_OPTIONS`
+  compartida por el provider y el borrado de cookie. Comentario de `getLogoutRequest` corregido (no consulta `sso_sessions`).
+  Informativo: `additionalProperties:false` con el `removeAdditional:true` por defecto de Fastify quita los campos extra del body del POST en vez
+  de rechazarlos.

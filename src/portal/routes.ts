@@ -59,11 +59,16 @@ export type PortalDeps = {
   oidc: Oidc;
   authenticate: Authenticator;
   issuerOrigin: string;
+  // AUT-20 D1: con `library` las rutas de logout del Portal dan siempre 404.
+  logoutUi: 'library' | 'portal';
   login: { emailLimit: number; ipLimit: number; windowS: number };
 };
 
 // Espera sugerida cuando la cola de hashes está llena (D7).
 export const HASH_QUEUE_RETRY_AFTER_S = 5;
+
+// AUT-20 D4: el pedido de logout pendiente vence a los 300 s.
+const LOGOUT_REQUEST_TTL_S = 300;
 
 const InteractionParams = Type.Object({ interactionId: Type.String({ minLength: 1, maxLength: 128 }) });
 
@@ -78,7 +83,7 @@ const SessionBody = Type.Object(
 );
 
 export const registerPortalRoutes = (app: FastifyInstance, deps: PortalDeps): void => {
-  const { db, oidc, authenticate, issuerOrigin, login } = deps;
+  const { db, oidc, authenticate, issuerOrigin, login, logoutUi } = deps;
 
   // T13: la interacción se resuelve por la cookie `_interaction` (path /v1/portal) y el uid
   // tiene que coincidir; todo lo demás es el mismo 404 genérico.
@@ -187,6 +192,47 @@ export const registerPortalRoutes = (app: FastifyInstance, deps: PortalDeps): vo
       if (!access) return reply.header('cache-control', 'no-store').send({ data: { access: 'denied' } });
       const continuation = await oidc.finishLogin(request.raw, reply.raw, result.userId);
       return reply.header('cache-control', 'no-store').send({ data: { access: 'granted', continuation } });
+    },
+  );
+
+  // AUT-20: logout central. El pedido lo deja `logoutSource` (en `OIDC_LOGOUT_UI=portal`); acá solo se confirma.
+  const pendingLogout = async (request: FastifyRequest, reply: FastifyReply) => {
+    if (logoutUi !== 'portal') return undefined;
+    const pending = await oidc.getLogoutRequest(request.raw, reply.raw);
+    if (!pending || pending.requestedAt === null) return undefined;
+    if (Math.floor(Date.now() / 1000) - pending.requestedAt > LOGOUT_REQUEST_TTL_S) return undefined;
+    return pending;
+  };
+
+  app.get('/v1/portal/logout', async (request, reply) => {
+    const pending = await pendingLogout(request, reply);
+    if (!pending) return sendError(request, reply, 404, 'not_found', 'NOT_FOUND', 'Not found');
+    const appInfo = pending.clientId === null ? undefined : await findApplicationSignupInfo(db, pending.clientId);
+    return reply.header('cache-control', 'no-store').send({
+      data: {
+        clientName: appInfo?.name ?? null,
+        homeUrl: appInfo ? parseHomeUrl(appInfo.homeUrl) : null,
+        confirm: !pending.hinted,
+      },
+    });
+  });
+
+  app.post(
+    '/v1/portal/logout',
+    { schema: { body: Type.Object({}, { additionalProperties: false }) }, onRequest: requirePortalOrigin(issuerOrigin) },
+    async (request, reply) => {
+      const pending = await pendingLogout(request, reply);
+      if (!pending || !(await oidc.endCentralSession(request.raw, reply.raw, 'rp_logout'))) {
+        return sendError(request, reply, 404, 'not_found', 'NOT_FOUND', 'Not found');
+      }
+      // D9: la URI registrada (la validó la librería) más `state`; nada del body ni de headers.
+      let redirectTo = '/sesion-cerrada';
+      if (pending.postLogoutRedirectUri !== null) {
+        const url = new URL(pending.postLogoutRedirectUri);
+        if (pending.state !== null) url.searchParams.set('state', pending.state);
+        redirectTo = url.toString();
+      }
+      return reply.header('cache-control', 'no-store').send({ data: { redirectTo } });
     },
   );
 };

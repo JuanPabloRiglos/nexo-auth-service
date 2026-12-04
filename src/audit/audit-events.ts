@@ -22,7 +22,7 @@ export type AuditEvent = {
   ip: string | null;
   metadata: {
     emailHash?: string | null;
-    clientId: string;
+    clientId: string | null;
     reason?:
       | 'unknown_email'
       | 'bad_password'
@@ -30,7 +30,9 @@ export type AuditEvent = {
       | 'no_credential'
       | 'mismatch'
       | 'expired'
-      | 'exhausted';
+      | 'exhausted'
+      | 'rp_logout'
+      | 'switch_account';
     access?: 'granted' | 'denied';
     addedAccess?: boolean;
     accountExists?: boolean;

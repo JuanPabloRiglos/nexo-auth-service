@@ -19,8 +19,8 @@ export type AuthConfig = Readonly<{
     issuer: string;
     jwks: { keys: Record<string, unknown>[] };
     cookieKeys: readonly string[];
-    // AUT-17 D4: quién muestra el logout. Hoy solo `library` (páginas de la librería); AUT-20 suma `portal`.
-    logoutUi: 'library';
+    // AUT-17 D4: quién muestra el logout. `library` (páginas de la librería) o `portal` (AUT-20: `/salir` del Portal).
+    logoutUi: 'library' | 'portal';
   }>;
   // AUT-8: límites del login (GCRA por email e IP), de los hashes Argon2 y del freno grueso.
   login: Readonly<{ emailLimit: number; ipLimit: number; windowS: number }>;
@@ -68,7 +68,7 @@ const EnvSchema = Type.Object({
   OIDC_ISSUER: Type.String({ minLength: 1 }),
   OIDC_JWKS: Type.String({ minLength: 1 }),
   OIDC_COOKIE_KEYS: Type.String({ minLength: 1 }),
-  OIDC_LOGOUT_UI: Type.Optional(Type.Enum(['library'], { default: 'library' })),
+  OIDC_LOGOUT_UI: Type.Optional(Type.Enum(['library', 'portal'], { default: 'library' })),
   MAIL_SMTP_URL: Type.String({ minLength: 1 }),
   MAIL_FROM: Type.String({ minLength: 1 }),
   SIGNUP_CODE_KEY: Type.String({ minLength: 1 }),
@@ -306,7 +306,7 @@ export const loadConfig = (env: Env): LoadConfigResult => {
         issuer: input.OIDC_ISSUER as string,
         jwks,
         cookieKeys: Object.freeze(cookieKeys),
-        logoutUi: input.OIDC_LOGOUT_UI as 'library',
+        logoutUi: input.OIDC_LOGOUT_UI as 'library' | 'portal',
       }),
       login: Object.freeze({ emailLimit, ipLimit, windowS }),
       hash: Object.freeze({ concurrency: hashConcurrency, queue: hashQueue }),

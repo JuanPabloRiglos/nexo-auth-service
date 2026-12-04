@@ -143,6 +143,7 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
     oidc,
     authenticate: createAuthenticator(db, hashLimiter),
     issuerOrigin: new URL(config.oidc.issuer).origin,
+    logoutUi: config.oidc.logoutUi,
     login: config.login,
   });
   registerSignupRoutes(app, {

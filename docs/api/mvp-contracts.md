@@ -36,7 +36,7 @@ redirige a `/registro/<uid>` para iniciar esa interacción. Discovery en `/oidc/
 | Continuar login OIDC | `POST /v1/portal/sessions` | Cookie central + interactionId | No es login OAuth alternativo; autentica dentro de interacción; 200 con `access`; `continuation` opaca solo si es `granted` |
 | Registro abierto | `POST /v1/portal/signups`, `POST /v1/portal/signups/verify`, `POST /v1/portal/signups/complete` | Cookie `_interaction` + interactionId | Solicita código, verifica y vincula la cuenta o completa el alta |
 | Estado sesión central | `GET /v1/portal/session` | Cookie host-only de Auth | Perfil mínimo, nunca tokens; 200/401 |
-| Logout central | `DELETE /v1/portal/session` | Cookie host-only + CSRF | Revoca session/grants/refresh atómicamente; 204 |
+| Logout central | `GET` y `POST /v1/portal/logout` | Cookie host-only de Auth (el POST suma Origin del issuer) | Reemplaza a `DELETE /v1/portal/session` (AUTH-011, AUT-20). Solo con `OIDC_LOGOUT_UI=portal`; ver la sección "Logout" |
 | Solicitar recovery | `POST /v1/password-recovery-requests` | Público; `{email}` | Genérico y token anterior invalidado; 202 |
 | Completar recovery | `POST /v1/password-recoveries` | Público con token | Cambia credential y revoca grants; 204 |
 | Suspender Membership / acceso | `PATCH /v1/tenants/{tenantId}/memberships/{membershipId}`, `PUT/DELETE /v1/tenants/{tenantId}/memberships/{membershipId}/applications/{applicationId}` | operador/admin scoped | Cambio auditado y linealizado; 200/204 |
@@ -71,7 +71,8 @@ Todos los campos de ejemplo son propuestas del contrato NEXO, no extensiones al 
 | `POST /v1/portal/signups/verify` | `interactionId`, `code` (exactamente seis dígitos) | `{data:{next:"profile"}}` para email nuevo o `{data:{next:"continue",continuation,account:{access,addedApp,otherApps}}}` para cuenta existente; 200 |
 | `POST /v1/portal/signups/complete` | `interactionId`, `name`, `password` | `{data:{continuation}}`; 200 |
 | `GET /v1/portal/session` | cookie host-only Auth | `{data:{authenticated,user:{id,displayName?},expiresAt}}`; 200 |
-| `DELETE /v1/portal/session` | cookie Auth + CSRF | 204; expiración de cookie central |
+| `GET /v1/portal/logout` | cookie Auth | `{data:{clientName,homeUrl,confirm}}`; 200 o 404 (sin pedido pendiente, vencido o `library`) |
+| `POST /v1/portal/logout` | cookie Auth, Origin del issuer, body `{}` | `{data:{redirectTo}}`; 200; 403 `ACCESS_DENIED` sin Origin; 404 como el GET |
 | `POST /v1/password-recovery-requests` | `email`, `Idempotency-Key?` | `{data:{accepted:true}}`; 202, respuesta constante |
 | `POST /v1/password-recoveries` | `token`, `newPassword` | 204; rota credential y revoca grants/sesiones |
 | `POST /v1/platform/tenants` | `name` | `{data:{tenant:{id,status}}}`; 201 |
@@ -130,6 +131,37 @@ Para que el BFF de una app renueve su access token sin pasar por el login, duran
   - El refresh sale **siempre de un request de la persona**, nunca de un timer ni de un keep-alive de Realtime: cuenta como actividad
     y uno automático anularía los 30 min de inactividad.
   - Ante `invalid_grant` o una respuesta perdida (timeout), **no reintentar**: mandar a `/oidc/auth`.
+
+## Logout (AUT-20)
+
+### Para las apps (BFF)
+
+- **"Salir" es logout local y nada más** (AUTH-011 d9): el BFF borra su sesión y sus tokens y pone una cookie efímera de salida (host-only, `HttpOnly`, `Secure`, `SameSite=Lax`, ≤ 5 min). Auth nunca borra cookies de la app. La app muestra su pantalla de salida con la opción "Cerrar también en todas las apps".
+- **El logout central es esa opción.** El BFF usa el `id_token` que guardó del lado del servidor (≤ 5 min, un solo uso), buscado **solo** por la cookie de salida (nunca un id en la URL). El botón es un **POST** con chequeo de `Origin` o token CSRF atado a esa cookie. Sin `id_token`, va sin hint y Nexo pregunta. Entonces redirige el navegador a `GET {issuer}/session/end?id_token_hint=<último id_token>&post_logout_redirect_uri=<URI registrada>&state=<opaco>` (`client_id` es opcional si va el hint). Mandar **siempre** `post_logout_redirect_uri`: la persona vuelve a la app; sin ella termina en "Cerraste sesión" de Nexo.
+- **Confirmación:** con un hint válido de **esta** sesión (misma persona, emitido después del login de la sesión y para una app que esta sesión autorizó) Auth cierra directo y vuelve a la app. Sin hint, o con uno que no es de la sesión actual, el Portal pregunta antes. Riesgo aceptado: un `id_token` filtrado de la misma persona, emitido después del login y para una app de la sesión, sirve de hint también si salió de otro dispositivo; el daño es cerrar la sesión (molestia, no acceso).
+- `post_logout_redirect_uri` tiene que coincidir **exacto** con una registrada (AUT-17); si no, error OIDC `invalid_request`. Auth vuelve con `?state=<el mismo>`.
+- **Efecto:** se cierra la sesión central y se revocan los Grants de **todas** las apps de esa sesión, en una transacción. Sus refresh tokens y sus codes sin canjear dejan de servir en el acto (`invalid_grant`).
+- **Lo que no hace:** los access tokens ya emitidos siguen valiendo hasta su `exp` (≤ 300 s más 30 s de skew). No hay back-channel ni front-channel: las otras apps se enteran en su próximo refresh. El endpoint de revocación sigue apagado.
+
+### Para el Portal (solo con `OIDC_LOGOUT_UI=portal`; con `library` ambas rutas dan siempre 404)
+
+`GET /v1/portal/logout` (cookie `__Host-nexo_session`, `Cache-Control: no-store`):
+
+```jsonc
+{ "data": { "clientName": "Brújula", "homeUrl": "https://brujula.example.com/", "confirm": true } }
+// clientName: string | null (pedido sin client); homeUrl: string | null (revalidada con parseHomeUrl)
+```
+
+`POST /v1/portal/logout` (Origin igual al del issuer, cookie de sesión, body `{}`):
+
+```jsonc
+{ "data": { "redirectTo": "http://localhost:5173/?state=abc" } }   // la URI registrada + state
+{ "data": { "redirectTo": "/sesion-cerrada" } }                     // la app no mandó post_logout_redirect_uri
+```
+
+- `404 NOT_FOUND` si no hay sesión con cuenta, si no hay pedido pendiente o si el pedido tiene más de 300 s; un segundo POST da 404. `403 ACCESS_DENIED` sin Origin o con otro.
+- La barrera es este endpoint: `redirectTo` solo puede ser `/sesion-cerrada` o una URI que la librería validó contra las registradas del client. El GET nunca devuelve el `xsrf`, el hint, el `accountId` ni el email, y el POST nunca redirige a una URL del body o de headers.
+- Sin sesión central, la librería no pasa por `/salir`: auto-postea su confirmación y vuelve a la `post_logout_redirect_uri` o a `/sesion-cerrada`.
 
 ## Origen, cookies, logout y CSRF
 
