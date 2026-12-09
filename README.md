@@ -47,6 +47,12 @@ pnpm user:suspend persona@example.com
 pnpm user:reactivate persona@example.com
 ```
 
+Dejar listo el client reservado de la consola ("Tu cuenta NEXO", AUTH-012). `pnpm db:seed` ya lo hace al final; en un entorno sin seed, y cada vez que cambia `OIDC_ISSUER`, correr (idempotente; imprime `account client created|updated|unchanged`):
+
+```sh
+pnpm account:setup
+```
+
 Para verlo junto al Portal como un solo sitio (`https://auth.localhost`) con HTTPS local: [ops/local-proxy/README.md](ops/local-proxy/README.md).
 
 Verificación: `pnpm typecheck`, `pnpm lint` y `pnpm test` (necesita `pnpm db:up`; corre los

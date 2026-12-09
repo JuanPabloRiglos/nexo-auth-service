@@ -4,6 +4,7 @@ import { hashPassword } from '../identity/password.ts';
 import { clientSecret } from '../oauth/client-secret.ts';
 import { loadConfig, type AuthConfig, type Env } from '../shared/config.ts';
 import { createPool, describeDbError, type Db } from '../shared/db.ts';
+import { runAccountSetup } from './account-setup.ts';
 import { loadSeedConfig, type SeedConfig } from './seed-config.ts';
 
 // Fixture de desarrollo (AUT-5): deja en una base migrada un tenant, la application `brujula`
@@ -266,15 +267,20 @@ export const runSeed = async (options: RunSeedOptions): Promise<number> => {
 };
 
 if (import.meta.main) {
-  const code = await runSeed({
-    env: process.env,
-    argv: process.argv.slice(2),
-    createPool,
-    stdout: process.stdout,
-    logger: {
-      info: (message) => void process.stderr.write(`${message}\n`),
-      error: (message) => void process.stderr.write(`${message}\n`),
-    },
-  });
+  const logger = {
+    info: (message: string) => void process.stderr.write(`${message}\n`),
+    error: (message: string) => void process.stderr.write(`${message}\n`),
+  };
+  let code = await runSeed({ env: process.env, argv: process.argv.slice(2), createPool, stdout: process.stdout, logger });
+  // AUT-23 D2: `pnpm db:seed` deja también creado el client de la consola. Va acá (no en `runSeed`) para que los
+  // tests que arman un stack con `runSeed` no hereden una segunda Application.
+  if (code === 0) {
+    code = await runAccountSetup({
+      env: process.env,
+      createPool,
+      stdout: { write: (chunk) => void process.stderr.write(chunk.replace(/^account client /, 'account client: ')) },
+      stderr: process.stderr,
+    });
+  }
   process.exitCode = code;
 }

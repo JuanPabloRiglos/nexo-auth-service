@@ -57,9 +57,12 @@ export type Oidc = {
   endCentralSession(
     req: IncomingMessage,
     res: ServerResponse,
-    reason: 'rp_logout' | 'switch_account',
+    reason: 'rp_logout' | 'switch_account' | 'account_logout',
     expectedSessionUid?: string,
   ): Promise<boolean>;
+  // AUT-23 D3: la persona de la Session de la librería que trae la cookie central (con cuenta y uid), o `undefined`.
+  // No consulta `sso_sessions`: quien la usa (`requireAccount`) valida la sesión aparte.
+  getCentralAccount(req: IncomingMessage, res: ServerResponse): Promise<{ userId: string; sessionUid: string } | undefined>;
   // AUT-19 D1: `/oidc/auth?<params guardados en la interacción>&prompt=login`. Solo lee la interacción (nunca el request).
   restartAuthorization(req: IncomingMessage, res: ServerResponse): Promise<string | undefined>;
   // AUT-19 D4: destruye la interacción por su uid (después de `endCentralSession`, que la deja sin sesión).
@@ -443,6 +446,11 @@ export const createOidc = (options: OidcOptions): Oidc => {
         hinted: state.hinted === true,
         requestedAt: typeof state.requestedAt === 'number' ? state.requestedAt : null,
       };
+    },
+    async getCentralAccount(req, res) {
+      const { session } = await readSession(req, res);
+      if (typeof session.accountId !== 'string' || typeof session.uid !== 'string') return undefined;
+      return { userId: session.accountId, sessionUid: session.uid };
     },
     async restartAuthorization(req, res) {
       const details = await provider.interactionDetails(req, res).catch(() => undefined);

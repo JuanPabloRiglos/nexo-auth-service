@@ -10,7 +10,7 @@ export type CentralRevocation = {
   sessionUid: string;
   grantIds: readonly string[];
   userId: string;
-  reason: 'rp_logout' | 'switch_account';
+  reason: 'rp_logout' | 'switch_account' | 'account_logout';
   clientId: string | null;
   now: Date;
   requestId: string;

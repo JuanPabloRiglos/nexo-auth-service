@@ -47,6 +47,16 @@ it('AUT-20-AC8: OIDC_LOGOUT_UI=portal es válido y no cambia el default', () => 
   expect(loadConfig({ ...BASE_ENV })).toMatchObject({ ok: true, config: { oidc: { logoutUi: 'library' } } });
 });
 
+it('AUT-23-D1: ACCOUNT_CLIENT_ID default nexo-cuenta, acepta ^[a-z0-9-]{3,64}$ y rechaza el resto sin el valor', () => {
+  expect(loadConfig({ ...BASE_ENV })).toMatchObject({ ok: true, config: { accountClientId: 'nexo-cuenta' } });
+  expect(loadConfig({ ...BASE_ENV, ACCOUNT_CLIENT_ID: 'mi-consola-2' })).toMatchObject({ ok: true, config: { accountClientId: 'mi-consola-2' } });
+  for (const bad of ['', 'ab', 'Mayuscula-x', 'con_guion_bajo', 'a'.repeat(65), 'con espacio']) {
+    const errors = failed({ ...BASE_ENV, ACCOUNT_CLIENT_ID: bad });
+    expect(errors.map((e) => e.path)).toContain('/ACCOUNT_CLIENT_ID');
+    if (bad !== '') expect(JSON.stringify(errors)).not.toContain(bad);
+  }
+});
+
 const failed = (env: Record<string, string | undefined>) => {
   const result = loadConfig(env);
   if (result.ok) throw new Error('se esperaba un error de config');
@@ -127,6 +137,7 @@ describe('loadConfig', () => {
       dbPoolMax: 10,
       dbStatementTimeoutMs: 2000,
       oidc: { issuer: VALID.OIDC_ISSUER, jwks: JSON.parse(VALID.OIDC_JWKS as string), cookieKeys: [VALID.OIDC_COOKIE_KEYS], logoutUi: 'library' },
+      accountClientId: 'nexo-cuenta',
       login: { emailLimit: 5, ipLimit: 30, windowS: 900 },
       hash: { concurrency: 3, queue: 16 },
       requestLimitPerMin: 300,

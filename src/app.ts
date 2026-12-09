@@ -1,6 +1,7 @@
 import Fastify from 'fastify';
 import middie from '@fastify/middie';
 
+import { registerAccountRoutes } from './account/routes.ts';
 import { createAuthenticator } from './identity/authenticate.ts';
 import { createHashLimiter } from './identity/hash-limiter.ts';
 import type { Mailer } from './mail/mailer.ts';
@@ -146,6 +147,7 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
     logoutUi: config.oidc.logoutUi,
     login: config.login,
   });
+  registerAccountRoutes(app, { db, oidc, issuer: config.oidc.issuer, accountClientId: config.accountClientId });
   registerSignupRoutes(app, {
     db, oidc, config,
     service: createSignupService({ db, mailer, hashLimiter, codeKey: config.signupCodeKey, clock: () => new Date() }),

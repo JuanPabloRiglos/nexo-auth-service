@@ -36,7 +36,7 @@ Con `prompt=none`, sin sesión central válida o sin acceso a la app (y sin posi
 | OIDC interaction status | `GET /v1/portal/interactions/{interactionId}` | Cookie central de Auth | Contexto mínimo de interacción válida; 200/404 genérico |
 | Continuar login OIDC | `POST /v1/portal/sessions` | Cookie central + interactionId | No es login OAuth alternativo; autentica dentro de interacción; 200 con `access`; `continuation` opaca solo si es `granted` |
 | Registro abierto | `POST /v1/portal/signups`, `POST /v1/portal/signups/verify`, `POST /v1/portal/signups/complete` | Cookie `_interaction` + interactionId | Solicita código, verifica y vincula la cuenta o completa el alta |
-| Estado sesión central | `GET /v1/portal/session` | Cookie host-only de Auth | Perfil mínimo, nunca tokens; 200/401 |
+| Estado sesión central | ~~`GET /v1/portal/session`~~ | — | Reemplazada por `GET /v1/portal/account` (AUT-23); ver la sección "Consola (AUTH-012)" |
 | Otra cuenta | `POST /v1/portal/interactions/{interactionId}/switch-account` | Cookie `_interaction` + interactionId + Origin del issuer | "Entrar con otra cuenta" desde "Sin acceso": cierra la sesión central (si hay) y devuelve la `continuation` que reinicia la autorización de la misma app (AUT-19); ver la sección "Otra cuenta" |
 | Logout central | `GET` y `POST /v1/portal/logout` | Cookie host-only de Auth (el POST suma Origin del issuer) | Reemplaza a `DELETE /v1/portal/session` (AUTH-011, AUT-20). Solo con `OIDC_LOGOUT_UI=portal`; ver la sección "Logout" |
 | Solicitar recovery | `POST /v1/password-recovery-requests` | Público; `{email}` | Genérico y token anterior invalidado; 202 |
@@ -72,7 +72,7 @@ Todos los campos de ejemplo son propuestas del contrato NEXO, no extensiones al 
 | `POST /v1/portal/signups` | `interactionId`, `email` | `{data:{expiresInS:600,resendAfterS:60}}`; 202; igual para emails nuevos y existentes |
 | `POST /v1/portal/signups/verify` | `interactionId`, `code` (exactamente seis dígitos) | `{data:{next:"profile"}}` para email nuevo o `{data:{next:"continue",continuation,account:{access,reason?,addedApp,otherApps}}}` para cuenta existente (`reason` con el mismo contrato que en `POST /v1/portal/sessions`, solo con `access: "denied"` y tras verificar el código; AUT-22); 200 |
 | `POST /v1/portal/signups/complete` | `interactionId`, `name`, `password` | `{data:{continuation}}`; 200 |
-| `GET /v1/portal/session` | cookie host-only Auth | `{data:{authenticated,user:{id,displayName?},expiresAt}}`; 200 |
+| ~~`GET /v1/portal/session`~~ | — | Reemplazada por `GET /v1/portal/account` (AUT-23, sección "Consola (AUTH-012)") |
 | `POST /v1/portal/interactions/{interactionId}/switch-account` | cookie `_interaction`, Origin del issuer, body `{}` (se ignora) | `{data:{continuation}}`; 200; 403 `ACCESS_DENIED` sin Origin; 404 (interacción inexistente, vencida o distinta de la cookie) |
 | `GET /v1/portal/logout` | cookie Auth | `{data:{clientName,homeUrl,confirm}}`; 200 o 404 (sin pedido pendiente, vencido o `library`) |
 | `POST /v1/portal/logout` | cookie Auth, Origin del issuer, body `{}` | `{data:{redirectTo}}`; 200; 403 `ACCESS_DENIED` sin Origin; 404 como el GET |
@@ -165,6 +165,33 @@ Para que el BFF de una app renueve su access token sin pasar por el login, duran
 - `404 NOT_FOUND` si no hay sesión con cuenta, si no hay pedido pendiente o si el pedido tiene más de 300 s; un segundo POST da 404. `403 ACCESS_DENIED` sin Origin o con otro.
 - La barrera es este endpoint: `redirectTo` solo puede ser `/sesion-cerrada` o una URI que la librería validó contra las registradas del client. El GET nunca devuelve el `xsrf`, el hint, el `accountId` ni el email, y el POST nunca redirige a una URL del body o de headers.
 - Sin sesión central, la librería no pasa por `/salir`: auto-postea su confirmación y vuelve a la `post_logout_redirect_uri` o a `/sesion-cerrada`.
+
+## Consola (AUTH-012)
+
+La consola ("Tu cuenta NEXO") usa la sesión central de NEXO, en el mismo origen que Auth, y entra por una app reservada (`ACCOUNT_CLIENT_ID`, default `nexo-cuenta`; la deja lista `pnpm account:setup`). Todas las respuestas llevan `Cache-Control: no-store` y el envelope de errores de siempre. Orden en toda ruta autenticada: `403 ACCESS_DENIED` sin Origin del issuer (solo mutaciones, antes de leer el body) -> `401 UNAUTHENTICATED` -> `403 ACCESS_DENIED` -> validación del body (`400`).
+
+- **`401 { error: { type: "authentication_error", code: "UNAUTHENTICATED" } }`**: sin sesión central válida (cookie ausente, inactiva más de 30 min, vencida a las 8 h, `security_version` distinta o persona suspendida), o con sesión válida pero sin ningún acceso a `nexo-cuenta` todavía (abrió la sesión en otra app: el Portal manda a `/v1/portal/account/login` y el SSO le suma el acceso).
+- **`403 ACCESS_DENIED`**: sesión válida pero el acceso a `nexo-cuenta` (o su Membership en el Tenant "NEXO") está suspendido: esa persona está bloqueada en la consola. El logout sigue funcionando.
+- Usar la consola cuenta como actividad: cada pedido autenticado mueve `last_seen_at` de la sesión.
+
+| Ruta | Respuesta |
+|------|-----------|
+| `GET /v1/portal/account/login` (navegación; `?crear=1` opcional, cualquier otro valor se ignora) | `303 Location: /oidc/auth?client_id=<ACCOUNT_CLIENT_ID>&response_type=code&scope=openid&redirect_uri=<origen>/v1/portal/account/callback&state=<aleatorio>&code_challenge=<S256>&code_challenge_method=S256[&prompt=create]`. Nunca toma un destino del request. |
+| `GET /v1/portal/account/callback` (cualquier query) | `303 Location: /cuenta?entrada=1`, `Referrer-Policy: no-referrer`. No lee ni canjea el `code` (el secreto del client se descartó al crearlo) y no escribe nada. |
+| `GET /v1/portal/account` | `200` con el cuerpo de abajo. Reemplaza a `GET /v1/portal/session`, que nunca se implementó. |
+| `POST /v1/portal/account/logout` (Origin del issuer, body `{}`) | `200 { "data": { "redirectTo": "/sesion-cerrada" } }`; cierra la sesión central (`auth.logout`, `reason: "account_logout"`), revoca los refresh de esa sesión y borra la cookie. Valida solo la sesión (no el acceso a `nexo-cuenta`). Sin sesión: `401`. |
+
+```jsonc
+{ "data": {
+  "user": { "name": "Juan" /* string | null */, "email": "juan@example.com", "emailVerified": true },
+  "ownedApps": [ { "clientId": "brujula-k3x9qa", "name": "Brújula", "status": "active" /* | "paused" | "suspended" */,
+                   "acceptsNewPeople": true, "homeUrl": "https://brujula.example.com/" /* revalidada con parseHomeUrl, o null */ } ],
+  "usedApps": [ { "clientId": "brujula", "name": "Brújula", "homeUrl": "https://brujula.example.com/" /* o null */ } ],
+  "limits": { "maxOwnedApps": 3 }
+} }
+```
+
+`ownedApps`: apps con `owner_user_id` = la persona, en cualquier estado, orden `created_at, id`. `usedApps`: apps donde entra (acceso, Membership, app, client y tenant `active`), sin la app reservada, orden `name, id`. No hay parámetro para pedir las de otra persona.
 
 ## Otra cuenta (AUT-19)
 
