@@ -38,6 +38,13 @@ export type AuthConfig = Readonly<{
     verifyEmailLimit: number;
     windowS: number;
   }>;
+  // AUT-24 D7: frenos de la consola (por persona): escrituras en general y altas de apps.
+  account: Readonly<{
+    writeLimit: number;
+    writeWindowS: number;
+    appCreateLimit: number;
+    appCreateWindowS: number;
+  }>;
 }>;
 
 export type LoadConfigResult =
@@ -80,6 +87,10 @@ const EnvSchema = Type.Object({
   SIGNUP_VERIFY_IP_LIMIT: Type.Optional(Type.String({ pattern: INT, default: '30' })),
   SIGNUP_VERIFY_EMAIL_LIMIT: Type.Optional(Type.String({ pattern: INT, default: '10' })),
   SIGNUP_WINDOW_S: Type.Optional(Type.String({ pattern: INT, default: '900' })),
+  ACCOUNT_WRITE_LIMIT: Type.Optional(Type.String({ pattern: INT, default: '60' })),
+  ACCOUNT_WRITE_WINDOW_S: Type.Optional(Type.String({ pattern: INT, default: '900' })),
+  APP_CREATE_LIMIT: Type.Optional(Type.String({ pattern: INT, default: '10' })),
+  APP_CREATE_WINDOW_S: Type.Optional(Type.String({ pattern: INT, default: '86400' })),
 });
 
 // allErrors: es input del operador, conviene reportar todo de una. strict: un schema mal
@@ -257,6 +268,12 @@ export const loadConfig = (env: Env): LoadConfigResult => {
     windowS: positive('SIGNUP_WINDOW_S'),
   });
   if (signup.windowS > 900) errors.push({ path: '/SIGNUP_WINDOW_S', reason: 'must be at most 900' });
+  const account = Object.freeze({
+    writeLimit: positive('ACCOUNT_WRITE_LIMIT'),
+    writeWindowS: positive('ACCOUNT_WRITE_WINDOW_S'),
+    appCreateLimit: positive('APP_CREATE_LIMIT'),
+    appCreateWindowS: positive('APP_CREATE_WINDOW_S'),
+  });
 
   const host = input.HOST;
   if (host !== undefined && host !== '' && !BIND_HOSTS.has(host)) {
@@ -318,6 +335,7 @@ export const loadConfig = (env: Env): LoadConfigResult => {
       mail: Object.freeze({ smtpUrl: input.MAIL_SMTP_URL as string, from: input.MAIL_FROM as string }),
       signupCodeKey: input.SIGNUP_CODE_KEY as string,
       signup,
+      account,
     }),
   };
 };

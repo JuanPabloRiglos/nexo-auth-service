@@ -13,6 +13,17 @@ const exampleDatabaseUrl = (): string => {
   return line.slice('DATABASE_URL='.length).trim();
 };
 
+it('AUT-24-D7: frenos de la consola con defaults 60/900 y 10/86400, configurables y > 0', () => {
+  expect(loadConfig({ ...BASE_ENV })).toMatchObject({ ok: true, config: { account: {
+    writeLimit: 60, writeWindowS: 900, appCreateLimit: 10, appCreateWindowS: 86400,
+  } } });
+  expect(loadConfig({ ...BASE_ENV, APP_CREATE_LIMIT: '2', ACCOUNT_WRITE_WINDOW_S: '60' }))
+    .toMatchObject({ ok: true, config: { account: { appCreateLimit: 2, writeWindowS: 60 } } });
+  for (const name of ['ACCOUNT_WRITE_LIMIT', 'ACCOUNT_WRITE_WINDOW_S', 'APP_CREATE_LIMIT', 'APP_CREATE_WINDOW_S']) {
+    expect(failed({ ...BASE_ENV, [name]: '0' })).toContainEqual(expect.objectContaining({ path: `/${name}` }));
+  }
+});
+
 it('AUT-15-AC1: valida defaults y configuración de los frenos de registro', () => {
   const defaults = loadConfig({ ...BASE_ENV });
   expect(defaults).toMatchObject({ ok: true, config: { signup: {
@@ -144,9 +155,11 @@ describe('loadConfig', () => {
       mail: { smtpUrl: VALID.MAIL_SMTP_URL, from: VALID.MAIL_FROM },
       signupCodeKey: VALID.SIGNUP_CODE_KEY,
       signup: { ipLimit: 20, emailLimit: 3, verifyIpLimit: 30, verifyEmailLimit: 10, windowS: 900 },
+      account: { writeLimit: 60, writeWindowS: 900, appCreateLimit: 10, appCreateWindowS: 86400 },
     });
     expect(Object.isFrozen(result.config)).toBe(true);
     expect(Object.isFrozen(result.config.signup)).toBe(true);
+    expect(Object.isFrozen(result.config.account)).toBe(true);
   });
 
   it('AUT-1-AC2: valores explícitos pisan los defaults', () => {
