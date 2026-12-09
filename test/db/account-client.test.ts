@@ -76,6 +76,17 @@ describe('AUT-23 account:setup y ensureAccountClient', () => {
     expect((await pool.query('SELECT encode(secret_hash, \'hex\') AS h FROM oauth_clients')).rows[0].h).toBe(hash);
   });
 
+  it('AUT-28-AC7: crea la app reservada con first_party = true; si estaba en false la pasa a true (updated) y la segunda corrida es unchanged', async () => {
+    expect(await ensureAccountClient(pool, { clientId: 'nexo-cuenta', issuerOrigin: ORIGIN_A })).toBe('created');
+    const flag = async () => (await pool.query("SELECT first_party FROM applications WHERE slug = 'cuenta'")).rows;
+    expect(await flag()).toEqual([{ first_party: true }]);
+    expect(await ensureAccountClient(pool, { clientId: 'nexo-cuenta', issuerOrigin: ORIGIN_A })).toBe('unchanged');
+    await pool.query("UPDATE applications SET first_party = false WHERE slug = 'cuenta'");
+    expect(await ensureAccountClient(pool, { clientId: 'nexo-cuenta', issuerOrigin: ORIGIN_A })).toBe('updated');
+    expect(await flag()).toEqual([{ first_party: true }]);
+    expect(await ensureAccountClient(pool, { clientId: 'nexo-cuenta', issuerOrigin: ORIGIN_A })).toBe('unchanged');
+  });
+
   it('AUT-23-AC7: la CLI imprime solo "account client <resultado>", sin secretos ni email, y es idempotente', async () => {
     const first = await setup({ OIDC_ISSUER: 'http://127.0.0.1:3100/oidc' });
     expect(first).toEqual({ code: 0, stdout: 'account client created\n', stderr: '' });

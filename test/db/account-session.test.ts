@@ -174,6 +174,17 @@ describe('AUT-23 sesión de la consola', () => {
     expect((await get(browser)).status).toBe(200);
   });
 
+  it('AUT-28-AC4: nexo-cuenta es first_party y entrar con la sesión abierta sigue siendo directo (sin /login)', async () => {
+    expect(await rows('SELECT a.first_party FROM oauth_clients c JOIN applications a ON a.id = c.application_id WHERE c.client_id = $1', [ACCOUNT_CLIENT]))
+      .toEqual([{ first_party: true }]);
+    const browser = new Browser();
+    expect((await runAuthorization(stack, browser)).code).toBeTruthy();
+    const { hops, interaction } = await enter(browser);
+    expect(interaction).toBeUndefined();
+    expect(hops.some((h) => /\/(login|registro)\//.test(h))).toBe(false);
+    expect(hops.at(-1)).toBe(`${origin}/cuenta?entrada=1`);
+  });
+
   // ---------------------------------------------------------------- AC3
   it('AUT-23-AC3: sin cookie -> 401 UNAUTHENTICATED', async () => {
     const res = await get(new Browser());

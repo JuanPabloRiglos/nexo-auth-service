@@ -40,9 +40,10 @@ export const authorizeClient = async (
 };
 
 export type ApplicationSignupInfo = Pick<ClientAccess, 'applicationId' | 'tenantId'> &
-  Readonly<{ name: string; selfSignup: boolean; homeUrl: string | null; appPaused: boolean }>;
+  Readonly<{ name: string; selfSignup: boolean; homeUrl: string | null; appPaused: boolean; firstParty: boolean }>;
 
 // Contexto de la Application de un client para la interacción (`clientName`, `signupAllowed`, `homeUrl` y `appPaused`).
+// `firstParty` (AUT-28 D3): app de NEXO; solo ahí el SSO da de alta en silencio.
 // `appPaused` (AUT-22 D6): la app está `paused` con client y tenant `active`; no cambia `selfSignup`.
 // `homeUrl` sale CRUDO de la columna: quien lo expone lo pasa por `parseHomeUrl` (AUT-7 D3/D5).
 export const findApplicationSignupInfo = async (
@@ -57,8 +58,9 @@ export const findApplicationSignupInfo = async (
     tenant_id: string;
     home_url: string | null;
     paused: boolean;
+    first_party: boolean;
   }>(
-    `SELECT a.name, a.id AS application_id, t.id AS tenant_id, a.home_url,
+    `SELECT a.name, a.id AS application_id, t.id AS tenant_id, a.home_url, a.first_party,
             (a.status = 'paused' AND t.status = 'active' AND c.status = 'active') AS paused,
             (a.self_signup AND a.status = 'active' AND t.status = 'active' AND c.status = 'active') AS self_signup
        FROM oauth_clients c
@@ -70,6 +72,6 @@ export const findApplicationSignupInfo = async (
   );
   const row = rows[0];
   if (!row) return undefined;
-  return { name: row.name, selfSignup: row.self_signup, homeUrl: row.home_url, appPaused: row.paused,
+  return { name: row.name, selfSignup: row.self_signup, homeUrl: row.home_url, appPaused: row.paused, firstParty: row.first_party,
     applicationId: row.application_id, tenantId: row.tenant_id };
 };

@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import Provider, { errors, interactionPolicy } from 'oidc-provider';
 
-import { authorizeClient } from '../access/authorize-client.ts';
+import { authorizeClient, findApplicationSignupInfo } from '../access/authorize-client.ts';
 import { touchLastLogin } from '../access/last-login.ts';
 import { ensureOpenAccess } from '../access/open-access.ts';
 import { recordAuditEvent } from '../audit/audit-events.ts';
@@ -184,6 +184,9 @@ export const createOidc = (options: OidcOptions): Oidc => {
           if (!(await isSsoSessionValid(db, { uid: session.uid, userId: accountId, now: new Date(), touch: false }))) {
             return REQUEST_PROMPT;
           }
+          // AUT-28 D3 (AUTH-012 d21): el alta silenciosa vale solo para las apps de NEXO; en una de terceros la primera
+          // vez la persona entra con su contraseña o código (D4), que es el consentimiento.
+          if (!(await findApplicationSignupInfo(db, clientId))?.firstParty) return REQUEST_PROMPT;
           // D3b: `reqId` y `clientIp` los copia el hook onRequest de app.ts; nunca `ctx.ip` (proxy = true).
           const reqId: string = ctx.req?.reqId ?? 'req_unknown';
           const ip = typeof ctx.req?.clientIp === 'string' ? auditIp(ctx.req.clientIp) : null;

@@ -40,14 +40,14 @@ export class AccountClientConflictError extends Error {
 }
 
 // Idempotente y en una transacción. Si el client no existe crea Tenant "NEXO", Application `cuenta` (abierta, sin
-// dueño) y un client confidencial cuyo secreto son 32 bytes aleatorios que se descartan: nadie lo conoce, así que el
+// dueño, `first_party`) y un client confidencial cuyo secreto son 32 bytes aleatorios que se descartan: nadie lo conoce, así que el
 // `code` de su callback no se puede canjear. Si existe, solo reconcilia las dos URIs con el origen del issuer.
 export const ensureAccountClient = async (db: Db, params: AccountClientParams): Promise<AccountClientResult> => {
   const { clientId, issuerOrigin } = params;
   return transaction(db, async (client) => {
     await client.query('SELECT pg_advisory_xact_lock($1)', [ACCOUNT_SETUP_LOCK_KEY]);
-    const found = await client.query<{ id: string; slug: string; owner_user_id: string | null }>(
-      `SELECT c.id, a.slug, a.owner_user_id FROM oauth_clients c JOIN applications a ON a.id = c.application_id
+    const found = await client.query<{ id: string; slug: string; owner_user_id: string | null; first_party: boolean }>(
+      `SELECT c.id, a.slug, a.owner_user_id, a.first_party FROM oauth_clients c JOIN applications a ON a.id = c.application_id
         WHERE c.client_id = $1 FOR UPDATE OF c`, [clientId],
     );
     const existing = found.rows[0];
@@ -57,13 +57,16 @@ export const ensureAccountClient = async (db: Db, params: AccountClientParams): 
       const logout = await reconcileUris(
         client, 'oauth_post_logout_redirect_uris', 'post_logout_redirect_uri', existing.id, accountPostLogoutUri(issuerOrigin),
       );
-      return redirect || logout ? 'updated' : 'unchanged';
+      // AUT-28 D2: la marca se repara también en una base donde `account:setup` corrió antes de la migración.
+      const marked = !existing.first_party
+        && ((await client.query('UPDATE applications SET first_party = true WHERE id = (SELECT application_id FROM oauth_clients WHERE id = $1)', [existing.id])).rowCount ?? 0) > 0;
+      return redirect || logout || marked ? 'updated' : 'unchanged';
     }
     const tenant = await client.query<{ id: string }>("INSERT INTO tenants (name) VALUES ('NEXO') RETURNING id");
     const tenantId = tenant.rows[0]!.id;
     const app = await client.query<{ id: string }>(
-      `INSERT INTO applications (tenant_id, slug, name, self_signup, home_url, owner_user_id)
-       VALUES ($1, 'cuenta', 'Tu cuenta NEXO', true, $2, NULL) RETURNING id`,
+      `INSERT INTO applications (tenant_id, slug, name, self_signup, home_url, owner_user_id, first_party)
+       VALUES ($1, 'cuenta', 'Tu cuenta NEXO', true, $2, NULL, true) RETURNING id`,
       [tenantId, `${issuerOrigin}/cuenta`],
     );
     const oauth = await client.query<{ id: string }>(

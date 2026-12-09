@@ -13,7 +13,7 @@ APIs de administración requieren `Authorization: Bearer <access_token>` emitido
 `GET /oidc/auth` acepta `prompt=create` junto con los parámetros habituales de Authorization Code con PKCE. El provider
 redirige a `/registro/<uid>` para iniciar esa interacción. Discovery en `/oidc/.well-known/openid-configuration` publica
 `prompt_values_supported: ["none", "login", "create"]`. Combinar `create` con `none` devuelve `invalid_request`.
-Con `prompt=none`, sin sesión central válida o sin acceso a la app (y sin posibilidad de alta en una app abierta, AUT-21) el callback trae `error=login_required` (antes `interaction_required`).
+Con `prompt=none`, sin sesión central válida o sin acceso a la app (y sin posibilidad de alta en una app abierta de NEXO, AUT-21; en una app de terceros la primera vez siempre pide login, AUT-28) el callback trae `error=login_required` (antes `interaction_required`).
 
 ## APIs propias propuestas
 
