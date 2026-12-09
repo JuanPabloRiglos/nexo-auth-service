@@ -9,7 +9,7 @@ import { auditIp } from '../security/client-ip.ts';
 import { consume } from '../security/throttle.ts';
 import type { Db } from '../shared/db.ts';
 import type { AuthConfig } from '../shared/config.ts';
-import { createOwnedApp, getOwnedApp } from './apps.ts';
+import { createOwnedApp, deleteOwnedApp, getOwnedApp, rotateOwnedAppSecret, setOwnedAppPaused, updateOwnedApp } from './apps.ts';
 import { MAX_OWNED_APPS } from './limits.ts';
 import { getProfile, listOwnedApps, listUsedApps } from './queries.ts';
 import { createRequireAccount } from './session.ts';
@@ -37,6 +37,17 @@ const createAppBody = Type.Object({
   acceptsNewPeople: Type.Optional(Type.Boolean()),
 }, { additionalProperties: false });
 const clientIdParams = Type.Object({ clientId: Type.String({ pattern: '^[a-z0-9-]{3,64}$' }) });
+// AUT-25: PATCH = subconjunto NO vacío de los 4 campos editables (`name` no se edita; un extra es 400). `homeUrl` y
+// `redirectUri` no aceptan `null`; solo la post-logout (null = la homeUrl resultante). Sin `required`, como el alta.
+const updateAppBody = Type.Object({
+  homeUrl: Type.Optional(Type.String({ maxLength: 4096 })),
+  redirectUri: Type.Optional(Type.String({ maxLength: 4096 })),
+  postLogoutRedirectUri: Type.Optional(Type.Union([Type.String({ maxLength: 4096 }), Type.Null()])),
+  acceptsNewPeople: Type.Optional(Type.Boolean()),
+}, { additionalProperties: false, minProperties: 1 });
+const emptyBody = Type.Object({}, { additionalProperties: false });
+// Sin `Type.Optional`: sin `confirmName` (o sin body) es 400 de schema. La comparación con el nombre la hace la operación.
+const deleteAppBody = Type.Object({ confirmName: Type.String({ maxLength: 200 }) }, { additionalProperties: false });
 
 // AUT-23 D5/D6/D7: la sesión de la consola. Ninguna ruta toma un destino del request (ni `redirect`, ni `return_to`,
 // ni `Referer`).
@@ -104,6 +115,13 @@ export const registerAccountRoutes = (app: FastifyInstance, deps: AccountDeps): 
     return undefined;
   };
 
+  // AUT-25: tercer `onRequest` de las mutaciones sobre una app existente: solo `account_write` (el freno `app_create` es del alta).
+  const consumeAccountWrite = async (request: FastifyRequest, reply: FastifyReply) => {
+    const key = createHash('sha256').update(`user:${request.account!.userId}`).digest();
+    const write = await consume(db, 'account_write', key, limits.writeLimit, limits.writeWindowS, new Date());
+    return write.allowed ? undefined : sendRateLimited(request, reply, write.retryAfterS);
+  };
+
   app.post(
     '/v1/portal/account/apps',
     { schema: { body: createAppBody }, validatorCompiler: strictValidatorCompiler, onRequest: [requirePortalOrigin(issuerOrigin), requireAccount, consumeAppCreate] },
@@ -139,6 +157,64 @@ export const registerAccountRoutes = (app: FastifyInstance, deps: AccountDeps): 
       const detail = await getOwnedApp(db, request.account!.userId, clientId);
       if (!detail) return sendError(request, reply, 404, 'not_found', 'NOT_FOUND', 'Not found');
       return reply.header('cache-control', 'no-store').send({ data: { app: { ...detail, issuer } } });
+    },
+  );
+
+  // AUT-25: administrar una app propia. Orden de errores: Origin -> sesión -> `account_write` -> schema (400) -> 404 -> 409
+  // `APP_SUSPENDED` -> 400 `VALIDATION_FAILED` con `details` (lo valida la operación, con la app ya bloqueada).
+  const manageOnRequest = [requirePortalOrigin(issuerOrigin), requireAccount, consumeAccountWrite];
+  const manageFailure = (request: FastifyRequest, reply: FastifyReply, reason: 'NOT_FOUND' | 'APP_SUSPENDED') =>
+    reason === 'NOT_FOUND'
+      ? sendError(request, reply, 404, 'not_found', 'NOT_FOUND', 'Not found')
+      : sendError(request, reply, 409, 'conflict', 'APP_SUSPENDED', 'App suspended');
+  const invalid = (request: FastifyRequest, reply: FastifyReply, details: { field: string; code: string }[]) =>
+    sendError(request, reply, 400, 'validation_error', 'VALIDATION_FAILED', 'Invalid request', details);
+  const actor = (request: FastifyRequest) => ({
+    userId: request.account!.userId, clientId: (request.params as { clientId: string }).clientId,
+    now: new Date(), requestId: request.id, ip: auditIp(request.ip),
+  });
+
+  app.patch(
+    '/v1/portal/account/apps/:clientId',
+    { schema: { params: clientIdParams, body: updateAppBody }, validatorCompiler: strictValidatorCompiler, onRequest: manageOnRequest },
+    async (request, reply) => {
+      const result = await updateOwnedApp(db, { ...actor(request), body: request.body });
+      if (!result.ok) return result.reason === 'INVALID' ? invalid(request, reply, result.details) : manageFailure(request, reply, result.reason);
+      return reply.header('cache-control', 'no-store').send({ data: { app: { ...result.app, issuer } } });
+    },
+  );
+
+  app.post(
+    '/v1/portal/account/apps/:clientId/secret',
+    { schema: { params: clientIdParams, body: emptyBody }, validatorCompiler: strictValidatorCompiler, onRequest: manageOnRequest },
+    async (request, reply) => {
+      const result = await rotateOwnedAppSecret(db, actor(request));
+      if (!result.ok) return manageFailure(request, reply, result.reason);
+      // El secreto nuevo sale solo acá: ningún log ni auditoría lo ve.
+      return reply.header('cache-control', 'no-store').send({ data: { clientSecret: result.secret } });
+    },
+  );
+
+  for (const [path, paused] of [['pause', true], ['resume', false]] as const) {
+    app.post(
+      `/v1/portal/account/apps/:clientId/${path}`,
+      { schema: { params: clientIdParams, body: emptyBody }, validatorCompiler: strictValidatorCompiler, onRequest: manageOnRequest },
+      async (request, reply) => {
+        const result = await setOwnedAppPaused(db, { ...actor(request), paused });
+        if (!result.ok) return manageFailure(request, reply, result.reason);
+        return reply.header('cache-control', 'no-store').send({ data: { app: { ...result.app, issuer } } });
+      },
+    );
+  }
+
+  app.delete(
+    '/v1/portal/account/apps/:clientId',
+    { schema: { params: clientIdParams, body: deleteAppBody }, validatorCompiler: strictValidatorCompiler, onRequest: manageOnRequest },
+    async (request, reply) => {
+      const { confirmName } = request.body as { confirmName: string };
+      const result = await deleteOwnedApp(db, { ...actor(request), confirmName });
+      if (!result.ok) return result.reason === 'INVALID' ? invalid(request, reply, result.details) : manageFailure(request, reply, result.reason);
+      return reply.code(204).header('cache-control', 'no-store').send();
     },
   );
 

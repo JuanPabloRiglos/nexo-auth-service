@@ -113,6 +113,20 @@ distinto del nombre → 400 `VALIDATION_FAILED` `details: [{ "field": "confirmNa
 
 - Ninguna.
 
+## 🔀 Desvíos
+
+- El issue dice que `validateAppInput` "tiene modo parcial" (AUT-24 D1), pero el código no lo tenía: se agregó `validateAppPatch` en `src/account/validation.ts` (mismas reglas, reusa `parseConsoleUrl`) en vez de tocar `validateAppInput`.
+- El `afterEach` de `account-create-app.test.ts` no se tocó: no se sumaron tablas con FK a ese archivo y `account-manage-app.test.ts` trae su propio cleanup (incluye `signup_challenges`). Cada archivo `db` levanta su base efímera.
+
 ## 📈 Progreso
 
-- 2026-12-09: issue armado por el orquestador (Opus) sobre AUTH-012.
+- 2026-12-09: implementado por back-bd (Sonnet), sin commitear (lo propone la sesión principal tras la revisión). Hecho: `validateAppPatch` (`validation.ts`), `updateOwnedApp`, `rotateOwnedAppSecret`, `setOwnedAppPaused` y `deleteOwnedApp` (`apps.ts`), cinco rutas con `strictValidatorCompiler` y `account_write` (`routes.ts`), `test/db/account-manage-app.test.ts` (16 tests, un `AUT-25-ACn:` por AC) y docs (`mvp-contracts.md`, `data-model-mvp.md`, `CHANGELOG.md`, `CLAUDE.md`). Sin migración (no hay conteos de `migrate('down', N)` que subir).
+- Mutaciones que hicieron fallar cada AC (corridas una por una sobre el test del AC y restauradas; todas dejaron el test en rojo):
+  - AC1: validar `redirectUri` del PATCH sin la regla HTTPS del alta; PATCH con el validador por defecto de Fastify (coerción de `"true"`); post-logout vacía que no sigue a la `homeUrl`; auditar `homeUrl` aunque no cambie.
+  - AC2: que el PATCH ignore `acceptsNewPeople`.
+  - AC3: rotar el secreto borrando los artefactos del client (R deja de servir); meter el secreto en la auditoría.
+  - AC4: pausar solo con el `status` (sin `revokeClientArtifacts`); pausar sin idempotencia (audita dos veces).
+  - AC5: sacar el chequeo de `suspended` del bloqueo de la app.
+  - AC6: borrar el tenant aunque tenga otras apps; borrar sin revisar `signup_challenges`; borrar sin revocar artefactos; comparar `confirmName` sin `trim`.
+  - AC7: filtrar solo por `client_id` (sin dueño); sacar el Origin de las mutaciones.
+  - AC8: suite completa (ver verificación en la entrega).

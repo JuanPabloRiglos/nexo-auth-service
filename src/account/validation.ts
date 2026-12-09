@@ -89,3 +89,49 @@ export const validateAppInput = (body: unknown): AppInputResult => {
     },
   };
 };
+
+// AUT-25 D2: modo parcial (PATCH). Cualquier subconjunto NO vacío de los 4 campos editables; `name` no se edita. Mismas reglas
+// que el alta (reusa `parseConsoleUrl`). `postLogoutRedirectUri: null | ''` es "volver a la homeUrl resultante": lo resuelve
+// la operación (necesita la fila). Un campo extra, un body vacío o un tipo incorrecto fallan sin `details`.
+export type AppPatch = {
+  homeUrl?: string;
+  redirectUri?: string;
+  // `null`: vacía (queda la homeUrl resultante).
+  postLogoutRedirectUri?: string | null;
+  acceptsNewPeople?: boolean;
+};
+const PATCH_KEYS = new Set(['homeUrl', 'redirectUri', 'postLogoutRedirectUri', 'acceptsNewPeople']);
+
+export type AppPatchResult = { ok: true; value: AppPatch } | { ok: false; details: AppInputDetail[] };
+
+export const validateAppPatch = (body: unknown): AppPatchResult => {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return { ok: false, details: [] };
+  const input = body as Record<string, unknown>;
+  const keys = Object.keys(input);
+  if (keys.length === 0 || keys.some((key) => !PATCH_KEYS.has(key))) return { ok: false, details: [] };
+  if ('acceptsNewPeople' in input && typeof input.acceptsNewPeople !== 'boolean') return { ok: false, details: [] };
+
+  const details: AppInputDetail[] = [];
+  const value: AppPatch = {};
+  if ('homeUrl' in input) {
+    const homeUrl = parseConsoleUrl(input.homeUrl);
+    if (homeUrl.ok) value.homeUrl = homeUrl.value;
+    else details.push({ field: 'homeUrl', code: homeUrl.code });
+  }
+  if ('redirectUri' in input) {
+    const redirectUri = parseConsoleUrl(input.redirectUri);
+    if (redirectUri.ok) value.redirectUri = redirectUri.value;
+    else details.push({ field: 'redirectUri', code: redirectUri.code });
+  }
+  if ('postLogoutRedirectUri' in input) {
+    const raw = input.postLogoutRedirectUri;
+    if (raw === null || raw === '') value.postLogoutRedirectUri = null;
+    else {
+      const postLogout = parseConsoleUrl(raw);
+      if (postLogout.ok) value.postLogoutRedirectUri = postLogout.value;
+      else details.push({ field: 'postLogoutRedirectUri', code: postLogout.code });
+    }
+  }
+  if ('acceptsNewPeople' in input) value.acceptsNewPeople = input.acceptsNewPeople as boolean;
+  return details.length > 0 ? { ok: false, details } : { ok: true, value };
+};
