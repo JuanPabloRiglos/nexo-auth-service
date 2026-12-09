@@ -217,6 +217,19 @@ Reglas: nombre `trim`, 1 a 60 code points, sin controles ni saltos. URLs sin `#`
 
 **Orden de errores del POST:** `403 ACCESS_DENIED` (Origin) -> `401 UNAUTHENTICATED` / `403 ACCESS_DENIED` (sin acceso a la consola) -> `429 RATE_LIMITED` (frenos `account_write` y `app_create` por persona, `ACCOUNT_WRITE_*` y `APP_CREATE_*`, se gastan aunque el body sea inválido) -> `400` de schema o de JSON roto (`BAD_REQUEST`) -> `400 VALIDATION_FAILED` (con `details: [{ field, code }]`, `code` en `REQUIRED`, `TOO_LONG`, `INVALID`, `INVALID_URL`, `HTTPS_REQUIRED`; un campo extra falla sin `details`) -> `403 { type: "authorization_error", code: "EMAIL_NOT_VERIFIED" }` -> `409 { type: "conflict", code: "APP_LIMIT_REACHED" }`. El GET no tiene Origin ni freno.
 
+### Administrar una app (AUT-25)
+
+Todas operan sobre una app **propia** (`owner_user_id` = la persona) y llevan `Cache-Control: no-store`. Las mutaciones piden Origin del issuer y gastan el freno `account_write` (no el de alta). Validan con el compilador estricto: un tipo incorrecto (`"true"` donde va un booleano), un campo extra o un body vacío es `400 VALIDATION_FAILED` sin `details`.
+
+| Ruta | Body | Respuesta |
+|------|------|-----------|
+| `PATCH /v1/portal/account/apps/:clientId` | subconjunto no vacío de `homeUrl`, `redirectUri`, `postLogoutRedirectUri` (`null`/`""` = la `homeUrl` resultante), `acceptsNewPeople`; `name` no se edita | `200 { "data": { "app": AppDetail } }` |
+| `POST .../secret` | `{}` | `200 { "data": { "clientSecret": "<43 caracteres>" } }`: **sale solo acá**; el anterior deja de servir en el request siguiente y las sesiones abiertas siguen |
+| `POST .../pause` / `POST .../resume` | `{}` | `200 { "data": { "app": AppDetail } }`. Idempotentes (sin cambio: 200 sin auditoría). Pausar borra los Grants, codes y tokens del client; reactivar **no** los revive |
+| `DELETE /v1/portal/account/apps/:clientId` | `{ "confirmName": "Brújula" }` (con `trim`, igual al nombre) | `204`. Borra la app, su client, sus accesos y desafíos de registro; el Tenant y sus Memberships solo si quedó sin applications. Las cuentas no se tocan |
+
+**Orden de errores** (el primero que aplica gana): `403 ACCESS_DENIED` (Origin) -> `401`/`403` (sesión de la consola) -> `429 RATE_LIMITED` (`account_write`) -> `400` de schema -> `404 NOT_FOUND` (no existe **o no es tuya**, mismo cuerpo) -> `409 { type: "conflict", code: "APP_SUSPENDED" }` (la suspendió NEXO: ninguna operación del dueño, tampoco el DELETE) -> `400 VALIDATION_FAILED` con `details` (los de AUT-24 y `[{ "field": "confirmName", "code": "MISMATCH" }]`; un PATCH que deja la post-logout vacía en una app sin `homeUrl` da `[{ "field": "homeUrl", "code": "REQUIRED" }]`). Las auditorías (`app.updated` con `fields` = nombres de lo que cambió, `app.secret_rotated`, `app.paused`, `app.resumed`, `app.deleted`) llevan `clientId` y nunca valores de URL ni el secreto.
+
 ## Otra cuenta (AUT-19)
 
 `POST /v1/portal/interactions/{interactionId}/switch-account` (Origin igual al del issuer, cookie `_interaction` que coincide con el id, body `{}`; `Cache-Control: no-store`). Sirve desde el login (`denied` sin resolver) y desde el registro (`denied` ya resuelto con `access_denied`).
