@@ -23,7 +23,8 @@ type ErrorType =
   | 'authentication_error'
   | 'authorization_error'
   | 'internal_error'
-  | 'rate_limit';
+  | 'rate_limit'
+  | 'conflict';
 
 // D6: el 429 es siempre el mismo (IP, email, cuenta existente o no, cola de hashes llena y freno
 // grueso). `Retry-After` en segundos enteros >= 1: es lo que consume el Portal.

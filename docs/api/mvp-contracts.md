@@ -22,7 +22,7 @@ Con `prompt=none`, sin sesión central válida o sin acceso a la app (y sin posi
 | Bootstrap operador | Procedimiento local one-shot | Operador inicial | Crea grant y marca en transacción; sin endpoint/master secret |
 | Crear Tenant | `POST /v1/platform/tenants` | `platform_operator` | Crea organización; 201 |
 | Suspender/reactivar Tenant | `PATCH /v1/platform/tenants/{tenantId}` | `platform_operator` | Cambia estado; 200 |
-| Crear Application | `POST /v1/platform/tenants/{tenantId}/applications` | `platform_operator` | App dentro de Tenant; 201 |
+| Crear Application | `POST /v1/platform/tenants/{tenantId}/applications` | `platform_operator` | App dentro de Tenant; 201. El autoservicio de una persona va por la consola (`POST /v1/portal/account/apps`, AUT-24); esta API de operador sigue en S3 |
 | Suspender/reactivar Application | `PATCH /v1/platform/tenants/{tenantId}/applications/{applicationId}` | `platform_operator` | Cambia estado; 200 |
 | Crear OAuth client | `POST /v1/platform/tenants/{tenantId}/applications/{applicationId}/clients` | `platform_operator` | Cliente técnico y redirects exactos |
 | Provisionar app administrativa Tenant | `POST /v1/platform/tenants/{tenantId}/management-application` | `platform_operator` | Crea una Application reservada `nexo-tenant-admin` + client/BFF administrado por plataforma |
@@ -184,7 +184,7 @@ La consola ("Tu cuenta NEXO") usa la sesión central de NEXO, en el mismo origen
 ```jsonc
 { "data": {
   "user": { "name": "Juan" /* string | null */, "email": "juan@example.com", "emailVerified": true },
-  "ownedApps": [ { "clientId": "brujula-k3x9qa", "name": "Brújula", "status": "active" /* | "paused" | "suspended" */,
+  "ownedApps": [ { "clientId": "brujula-k3x9qa" /* o null: app propia sin client, cuenta para el tope */, "name": "Brújula", "status": "active" /* | "paused" | "suspended" */,
                    "acceptsNewPeople": true, "homeUrl": "https://brujula.example.com/" /* revalidada con parseHomeUrl, o null */ } ],
   "usedApps": [ { "clientId": "brujula", "name": "Brújula", "homeUrl": "https://brujula.example.com/" /* o null */ } ],
   "limits": { "maxOwnedApps": 3 }
@@ -192,6 +192,30 @@ La consola ("Tu cuenta NEXO") usa la sesión central de NEXO, en el mismo origen
 ```
 
 `ownedApps`: apps con `owner_user_id` = la persona, en cualquier estado, orden `created_at, id`. `usedApps`: apps donde entra (acceso, Membership, app, client y tenant `active`), sin la app reservada, orden `name, id`. No hay parámetro para pedir las de otra persona.
+
+### Conectar una app (AUT-24)
+
+Tope de 3 apps propias (`limits.maxOwnedApps`, en cualquier estado) y email primario verificado. Cada app nace con su propio Tenant, un client confidencial con una `redirect_uri` y una vuelta de salir, y el acceso activo del dueño.
+
+| Ruta | Respuesta |
+|------|-----------|
+| `POST /v1/portal/account/apps` (Origin del issuer) | `201 { "data": { "app": AppDetail, "clientSecret": "<43 caracteres base64url>" } }`. El secreto sale **solo** en este 201: se guarda hasheado (SHA-256) y no se puede volver a ver; tampoco va a logs ni a auditoría (`app.created` lleva `clientId` y `via: "console"`). |
+| `GET /v1/portal/account/apps/:clientId` (`^[a-z0-9-]{3,64}$`, otro formato `400`) | `200 { "data": { "app": AppDetail } }`; `404 NOT_FOUND` si no existe **o no es de la persona** (mismo cuerpo). Nunca devuelve el secreto. |
+
+```jsonc
+// body del POST (strings: name hasta 200, URLs hasta 4096 en el schema; las reglas finas abajo)
+{ "name": "Brújula", "homeUrl": "https://brujula.example.com", "redirectUri": "https://brujula.example.com/api/v1/auth/nexo/callback",
+  "postLogoutRedirectUri": null /* o "" o una URL: vacía = la homeUrl */, "acceptsNewPeople": true /* ausente = false */ }
+// AppDetail
+{ "clientId": "brujula-k3x9qa", "name": "Brújula", "status": "active" /* | "paused" | "suspended" */, "acceptsNewPeople": true,
+  "homeUrl": "https://brujula.example.com/" /* string | null (revalidada con parseHomeUrl) */,
+  "redirectUri": "https://brujula.example.com/api/v1/auth/nexo/callback", "postLogoutRedirectUri": "https://brujula.example.com/",
+  "issuer": "https://auth.localhost/oidc", "people": { "total": 4, "blocked": 1 } /* accesos de la app, incluido el dueño */ }
+```
+
+Reglas: nombre `trim`, 1 a 60 code points, sin controles ni saltos. URLs sin `#`, credenciales ni espacios, `https:` (o `http:` solo a `localhost`), hasta 2048 caracteres normalizadas. `client_id` = slug del nombre (hasta 24) + `-` + 6 `[a-z0-9]`.
+
+**Orden de errores del POST:** `403 ACCESS_DENIED` (Origin) -> `401 UNAUTHENTICATED` / `403 ACCESS_DENIED` (sin acceso a la consola) -> `429 RATE_LIMITED` (frenos `account_write` y `app_create` por persona, `ACCOUNT_WRITE_*` y `APP_CREATE_*`, se gastan aunque el body sea inválido) -> `400` de schema o de JSON roto (`BAD_REQUEST`) -> `400 VALIDATION_FAILED` (con `details: [{ field, code }]`, `code` en `REQUIRED`, `TOO_LONG`, `INVALID`, `INVALID_URL`, `HTTPS_REQUIRED`; un campo extra falla sin `details`) -> `403 { type: "authorization_error", code: "EMAIL_NOT_VERIFIED" }` -> `409 { type: "conflict", code: "APP_LIMIT_REACHED" }`. El GET no tiene Origin ni freno.
 
 ## Otra cuenta (AUT-19)
 

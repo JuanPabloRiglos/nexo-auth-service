@@ -128,3 +128,26 @@ no es de la persona** (mismo cuerpo: no se revela que existe).
 ## 📈 Progreso
 
 - 2026-12-09: issue armado por el orquestador (Opus) sobre AUTH-012.
+- 2026-12-09 (implementador): tests primero y D1 a D9 hechos. Sin migración (los scopes `account_write`/`app_create` y la acción `app.created` ya existían de AUT-22). Un test por AC, con la mutación que lo hizo fallar:
+  - AC1 (`test/unit/account-validation.test.ts`, `client-id.test.ts`): aceptar `http://` fuera de localhost (`if (false)` en `parseConsoleUrl`) -> fallan 3 tests; no rechazar el `#` -> falla el de `INVALID_URL`.
+  - AC2 (`test/db/account-create-app.test.ts`): sacar `linkApplication` -> fallan AC2, AC4 y AC7; meter el secreto en la `metadata` de `app.created` -> falla AC2.
+  - AC3: sacar el `FOR UPDATE` del user -> falla la carrera (quedan 4).
+  - AC4: client sin `refresh_token` en `grant_types` (`src/oidc/adapter.ts`) -> falla AC4.
+  - AC5: sacar el chequeo de email verificado -> falla; sacar `requirePortalOrigin` -> fallan "sin Origin" y el orden completo; saltear la validación -> falla el de detalles (y AC6); pasar el freno de `onRequest` a `preHandler` -> falla el orden completo (el 400 le ganaba al 429).
+  - AC6: consumir solo `account_write` (no `app_create`) -> fallan AC6 y el orden completo.
+  - AC7: buscar solo por `client_id` -> falla el 404 de la app ajena.
+  - Orden completo de AUT-23 (403 Origin -> 401 -> 403 acceso suspendido -> 429 `account_write` -> 400, con `[1]`, `"texto"` y JSON roto) probado en el POST real; además `AUT-24-D2` (colisión de `client_id`, reintento y 500 sin filas) y `AUT-24-D7` (config) en unit.
+  - Verificación: typecheck y lint limpios; suite completa, ver el reporte de la entrega.
+- 2026-12-09 (retrabajo tras CHANGES REQUIRED): (1) `strictValidatorCompiler` en las rutas de la consola; test `AUT-24-AC5` de tipos incorrectos (`acceptsNewPeople` `"true"`, `1`, `["true"]`; `name` `5`, `null`) y mutación que lo hizo fallar: volver al compiler por defecto en el POST (fallan ese test y el del campo extra, que ya no es rechazado por el schema). (2) Nombre rechaza `\p{Cc}` y `\p{Cf}` (test unit con U+202E, U+200B, U+0085). (3) `FOR NO KEY UPDATE` (la carrera de AC3 sigue pasando). (4) Client sin `redirect_uri` lanza error interno. (5) Desvíos alineados.
+
+## 🔀 Desvíos respecto del issue
+
+- **Validador estricto para la consola** (`src/account/strict-validator.ts`, `validatorCompiler` de cada ruta de `registerAccountRoutes`; lo heredan AUT-25 y AUT-26): el ajv por defecto de Fastify tiene `coerceTypes: 'array'` y `removeAdditional: true` (`"true"`, `1` o `["true"]` pasaban como `true`, `5` como `"5"`, `null` como `""`, y los extras se descartaban). Con `coerceTypes: false`, `removeAdditional: false` y `allErrors: false`, el schema del body lleva `additionalProperties: false` y un tipo incorrecto o un campo extra da 400 `VALIDATION_FAILED` sin `details` (AC5); `validateAppInput` repite el chequeo de extras. El schema no lleva `required`: un campo ausente es un `REQUIRED` con detalle, y `acceptsNewPeople` ausente vale `false`.
+- **JSON roto** da 400 `BAD_REQUEST` (parser de Fastify, handler global existente), no `VALIDATION_FAILED`; ambos son 400 antes de la validación fina.
+- **`sendError` suma el tipo `conflict`** (`src/portal/routes.ts`) para el 409 del contrato; el 404 usa el `not_found` que ya existía.
+- **`getOwnedApp` devuelve el detalle sin `issuer`** (D5): la ruta lo suma desde la config; `createOwnedApp` lo reusa dentro de su transacción para devolver el `AppDetail`.
+- **`people.blocked`** cuenta accesos de la app con el acceso o la Membership no `active`; el issue no lo define.
+- **D2, reintentos:** 3 intentos en total; el 3.º fallido da 500.
+- **Nombre:** también se rechazan `\p{Cc}` y `\p{Cf}` (C1 y formato invisible, como U+202E y U+200B); efecto lateral: el ZWJ (U+200D) de los emojis compuestos cae en `INVALID`.
+- **Tope:** el lock del user es `FOR NO KEY UPDATE` (serializa igual y no bloquea los `FOR KEY SHARE` de las FK a `users`); un client sin `redirect_uri` lanza error interno en vez de devolver `''`.
+- **Config**: `AuthConfig.account` (4 campos) y su aserción en el `toEqual` de `test/unit/config.test.ts` (AUT-1-AC2), que comparaba la config entera.

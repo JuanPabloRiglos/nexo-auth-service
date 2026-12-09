@@ -147,7 +147,9 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
     logoutUi: config.oidc.logoutUi,
     login: config.login,
   });
-  registerAccountRoutes(app, { db, oidc, issuer: config.oidc.issuer, accountClientId: config.accountClientId });
+  registerAccountRoutes(app, {
+    db, oidc, issuer: config.oidc.issuer, accountClientId: config.accountClientId, limits: config.account,
+  });
   registerSignupRoutes(app, {
     db, oidc, config,
     service: createSignupService({ db, mailer, hashLimiter, codeKey: config.signupCodeKey, clock: () => new Date() }),
