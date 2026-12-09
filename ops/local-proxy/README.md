@@ -35,6 +35,13 @@ pnpm --dir nexo-auth-service proxy      # https://auth.localhost
 # Brújula como siempre: http://localhost:5173
 ```
 
+Con el proxy, el issuer es `https://auth.localhost/oidc`: antes de entrar a la consola ("Tu cuenta NEXO") hay que dejar el client
+`nexo-cuenta` con ese origen, corriendo `account:setup` con el `OIDC_ISSUER` del proxy (idempotente; si cambia el origen, actualiza las URIs):
+
+```sh
+OIDC_ISSUER=https://auth.localhost/oidc pnpm --dir nexo-auth-service account:setup   # account client created|updated|unchanged
+```
+
 Para pararlo: Ctrl+C en cada terminal y `pnpm --dir nexo-auth-service db:down`.
 El proxy necesita Caddy en el PATH (`winget install CaddyServer.Caddy`). Puerto distinto de 443: variable `PROXY_HTTPS_PORT`.
 

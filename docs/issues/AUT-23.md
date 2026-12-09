@@ -160,3 +160,27 @@ Sin sesión → 401.
 ## 📈 Progreso
 
 - 2026-12-09: issue armado por el orquestador (Opus) sobre AUTH-012.
+- 2026-12-09 (back-bd, sin commitear): tests primero y después D1 a D8. Archivos: `src/account/{account-client,session,queries,limits,routes}.ts`, `src/cli/account-setup.ts`, `getCentralAccount` y `'account_logout'` en `src/oidc/`, `ACCOUNT_CLIENT_ID` en `src/shared/config.ts`, ruta en `src/app.ts`, script `account:setup`, `.env.example`, docs (`mvp-contracts.md`, README, README del proxy, CHANGELOG, `CLAUDE.md`). Tests: `test/db/account-session.test.ts` (AC1 a AC6, AC9), `test/db/account-client.test.ts` (AC7), `test/unit/config.test.ts` (D1, y el `toEqual` de la config suma `accountClientId`). Sin migraciones: no se tocó ningún conteo de `migrate('down', N)`; ningún `toEqual` literal de contratos previos se rompió.
+- Mutaciones (cada una hizo fallar el test del AC y se revirtió):
+  - AC1: el callback redirige a `?redirect=` en vez de `/cuenta?entrada=1` -> falla `AC1: login sin sesión…`; `crear` acepta cualquier valor (`!== undefined`) -> falla `AC1: ?crear=1…`.
+  - AC2 (el issue no trae mutación): el login siempre manda `prompt=login` (ya no es SSO silencioso) -> falla `AC2`.
+  - AC3: `touch: false` -> falla `AC3: … mueve last_seen_at`; validar solo la `Session` de la librería (ignorar `isSsoSessionValid`) -> falla `AC3: sesión inactiva hace 31 min…`.
+  - AC4: sacar la exclusión de `nexo-cuenta` de `usedApps` -> falla; `home_url` crudo -> falla; no exigir `aa.status = 'active'` -> falla.
+  - AC5: `listOwnedApps` sin `owner_user_id = $1` -> falla; `listUsedApps` sin `m.user_id = $1` -> falla.
+  - AC6: el logout solo borra la cookie (no llama a `endCentralSession`) -> falla; `reason: 'rp_logout'` en vez de `'account_logout'` -> falla.
+  - AC7: `ensureAccountClient` que nunca toma la rama "existe" (no idempotente) -> fallan los 2 tests de idempotencia; no borrar las URIs viejas -> fallan los mismos 2; el seed sin `runAccountSetup` -> falla `AC7: pnpm db:seed…`.
+  - AC9: sacar `authorizeClient` de `requireAccount` -> fallan 3 tests; `requireAccountSession` movido a `preHandler` -> falla `AC9: en una mutación… 401 (no 400)`; 403 siempre en vez de mirar la huella -> falla `AC9: …ningún acceso…-> 401`; el logout con `requireAccount` -> falla `AC9: acceso … suspendido -> 403 y el logout sigue andando`.
+  - AC7 (revisión): sacar la guardia de `ensureAccountClient` (client de otra app) -> falla `AC7: un client existente de otra app no se modifica`.
+  - D1: patrón de `ACCOUNT_CLIENT_ID` con `_` permitido -> falla `AUT-23-D1`.
+- AC8: ver el resultado de `pnpm test` en el reporte de la entrega.
+
+## 🔀 Desvíos respecto del issue
+
+- **D2, el seed llama al setup en su entrada de proceso, no dentro de `runSeed`.** `startStack` (harness de ~25 archivos db) y `seed.test.ts` usan `runSeed` y asumen una sola Application/client/tenant (`SELECT … FROM oauth_clients` sin `WHERE`, conteos, `applications LIMIT 1`): meter `nexo-cuenta` ahí rompe decenas de tests ajenos. `pnpm db:seed` (`import.meta.main` de `seed-dev.ts`) sí corre `runAccountSetup` después de un seed exitoso y loguea `account client: created|updated|unchanged` por stderr. Cubierto por `AUT-23-AC7` con el proceso real.
+- **AC9, la "ruta de prueba con los mismos hooks"** no se registró: Fastify no deja sumar rutas después de `listen` y el stack de test ya escucha. El orden 403 Origin -> 401 -> 400 se prueba contra `POST /v1/portal/account/logout` (que tiene los mismos `onRequest`) con cuerpos inválidos (`[1]`, `"texto"`, JSON roto; ojo: `{"x":1}` NO sirve, el ajv de Fastify tiene `removeAdditional` y lo descarta en vez de fallar). AUT-24 en adelante heredan la garantía por usar el mismo patrón.
+- **`src/account/limits.ts`** (`MAX_OWNED_APPS = 3`) no figura en el issue: constante compartida para `limits.maxOwnedApps` y el tope que hará valer AUT-24.
+- **`request.account`** se decora con `null` en `registerAccountRoutes` (`decorateRequest`) y el tipo es `AccountContext | null`; las rutas autenticadas lo usan con `!`.
+- **`createRequireAccount`** es una fábrica que devuelve `requireAccount` y `requireAccountSession` (el logout valida solo la sesión, D4); el issue nombra solo `requireAccount`.
+- **Falla intermitente de migraciones en la suite (causa y corrección).** Aparecía un test por corrida con `Not run migration …identity is preceding…` (`console-apps-schema`, `schema`, `post-logout-uris`). Causa: el reloj de la VM de Docker Desktop (WSL2) retrocede (`dmesg`: "Time jumped backwards", ~800 veces en el día) y `test/db/ephemeral.ts` llamaba al runner de node-pg-migrate sin `singleTransaction`: cada migración tomaba su propio `NOW()` en `run_on` y un salto atrás desordenaba `pgmigrations`; el `checkOrder` del runner lo detecta. Corrección: `singleTransaction: true` en el runner de `ephemeral.ts` (como el default de la CLI; un solo `NOW()` y desempate por `id`), sin `checkOrder: false`. Cambio aislado en ese archivo.
+- **Obligación de AUT-24:** el orden 401 -> 403 -> 400 de `requireAccount` en mutaciones (hook `onRequest` como segundo, después de `requirePortalOrigin`) lo prueba acá solo el logout; AUT-24 tiene que cubrirlo con el primer test de mutación propio.
+- **Revisión (CHANGES REQUIRED):** (1) `ensureAccountClient` lanza `AccountClientConflictError` si el `client_id` existente es de otra app (la reservada es `slug = 'cuenta'` y `owner_user_id IS NULL`), sin tocar nada; la CLI sale con 1 sin imprimir el valor. (2) `listOwnedApps` usa `LEFT JOIN LATERAL` y `clientId` puede ser `null`.

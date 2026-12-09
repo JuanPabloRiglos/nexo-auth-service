@@ -23,6 +23,8 @@ export type AuthConfig = Readonly<{
     logoutUi: 'library' | 'portal';
   }>;
   // AUT-8: límites del login (GCRA por email e IP), de los hashes Argon2 y del freno grueso.
+  // AUT-23 D1: client OIDC reservado por el que la persona entra a su cuenta (la Consola). Default `nexo-cuenta`.
+  accountClientId: string;
   login: Readonly<{ emailLimit: number; ipLimit: number; windowS: number }>;
   hash: Readonly<{ concurrency: number; queue: number }>;
   requestLimitPerMin: number;
@@ -69,6 +71,7 @@ const EnvSchema = Type.Object({
   OIDC_JWKS: Type.String({ minLength: 1 }),
   OIDC_COOKIE_KEYS: Type.String({ minLength: 1 }),
   OIDC_LOGOUT_UI: Type.Optional(Type.Enum(['library', 'portal'], { default: 'library' })),
+  ACCOUNT_CLIENT_ID: Type.Optional(Type.String({ pattern: '^[a-z0-9-]{3,64}$', default: 'nexo-cuenta' })),
   MAIL_SMTP_URL: Type.String({ minLength: 1 }),
   MAIL_FROM: Type.String({ minLength: 1 }),
   SIGNUP_CODE_KEY: Type.String({ minLength: 1 }),
@@ -308,6 +311,7 @@ export const loadConfig = (env: Env): LoadConfigResult => {
         cookieKeys: Object.freeze(cookieKeys),
         logoutUi: input.OIDC_LOGOUT_UI as 'library' | 'portal',
       }),
+      accountClientId: input.ACCOUNT_CLIENT_ID as string,
       login: Object.freeze({ emailLimit, ipLimit, windowS }),
       hash: Object.freeze({ concurrency: hashConcurrency, queue: hashQueue }),
       requestLimitPerMin,
