@@ -30,6 +30,9 @@ export const createMigratedDb = async (): Promise<EphemeralDb> => {
       direction,
       migrationsTable: 'pgmigrations',
       count: count ?? (direction === 'down' ? 1 : Infinity),
+      // Como el default de la CLI: un solo NOW() para todo el `up`. Sin esto, un salto atrás del reloj de la VM de Docker
+      // deja `run_on` desordenado y node-pg-migrate falla en `checkOrder`.
+      singleTransaction: true,
       log: () => undefined,
     });
   };
