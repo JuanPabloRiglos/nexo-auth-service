@@ -50,7 +50,7 @@ describe('OIDC prompt=create, ttl.Interaction 1800 y GET mode (AUT-14)', () => {
     const getCreate = await browserSignup.request(`${stack.baseUrl}/v1/portal/interactions/${createUid}`);
     expect(getCreate.status).toBe(200);
     expect(await getCreate.json()).toEqual({
-      data: { interactionId: createUid, clientName: 'Brújula', mode: 'signup', signupAllowed: true, homeUrl: 'http://localhost:5173/', sessionExpired: false },
+      data: { interactionId: createUid, clientName: 'Brújula', mode: 'signup', signupAllowed: true, homeUrl: 'http://localhost:5173/', sessionExpired: false, appPaused: false },
     });
 
     const browserLogin = new Browser();
@@ -68,7 +68,7 @@ describe('OIDC prompt=create, ttl.Interaction 1800 y GET mode (AUT-14)', () => {
     const getLogin = await browserLogin.request(`${stack.baseUrl}/v1/portal/interactions/${loginUid}`);
     expect(getLogin.status).toBe(200);
     expect(await getLogin.json()).toEqual({
-      data: { interactionId: loginUid, clientName: 'Brújula', mode: 'login', signupAllowed: true, homeUrl: 'http://localhost:5173/', sessionExpired: false },
+      data: { interactionId: loginUid, clientName: 'Brújula', mode: 'login', signupAllowed: true, homeUrl: 'http://localhost:5173/', sessionExpired: false, appPaused: false },
     });
   });
 

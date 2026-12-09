@@ -163,7 +163,7 @@ class ClientStore {
          JOIN tenants t ON t.id = a.tenant_id
          LEFT JOIN oauth_redirect_uris r ON r.oauth_client_id = c.id
         WHERE c.client_id = $1 AND c.client_type = 'confidential'
-          AND c.status = 'active' AND a.status = 'active' AND t.status = 'active'
+          AND c.status = 'active' AND a.status IN ('active', 'paused') AND t.status = 'active'
         GROUP BY c.id, a.id`,
       [clientId],
     );

@@ -30,7 +30,7 @@ export const startSignup = async (stack: Stack, browser = new Browser(), scope?:
       body: JSON.stringify({ interactionId, ...data }),
     });
     return { status: response.status, headers: response.headers, body: await response.json() as {
-      data?: { next?: string; continuation?: string; account?: { access: string; addedApp: string | null; otherApps: string[] } };
+      data?: { next?: string; continuation?: string; account?: { access: string; reason?: string; addedApp: string | null; otherApps: string[] } };
       error?: { code: string; details?: { field: string; code: string; attemptsLeft?: number }[] };
     } };
   };

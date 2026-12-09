@@ -64,7 +64,8 @@ describe('AUT-7 sin acceso: señal explícita para el Portal', () => {
 
     const res = await postLogin(stack, browser, uid, EMAIL, PASSWORD);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ data: { access: 'denied' } });
+    // AUT-22 D5: solo el acceso suspendido (Membership activa) suma el motivo; el resto sigue igual que antes.
+    expect(res.body).toEqual({ data: { access: 'denied', ...(_name === 'access suspendido' ? { reason: 'blocked' } : {}) } });
     expect(JSON.stringify(res.body)).not.toContain('continuation');
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(res.headers.get('set-cookie'), 'D1: denied no toca cookies').toBeNull();
@@ -145,7 +146,7 @@ describe('AUT-7 sin acceso: señal explícita para el Portal', () => {
 
     const res = await postLogin(stack, browser, uid, EMAIL, PASSWORD);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ data: { access: 'denied' } });
+    expect(res.body).toEqual({ data: { access: 'denied', reason: 'blocked' } });
 
     const after = await rows('SELECT id, revoked_at, revoke_reason FROM sso_sessions');
     expect(after).toHaveLength(1);
@@ -174,6 +175,7 @@ describe('AUT-7 sin acceso: señal explícita para el Portal', () => {
           signupAllowed: true,
           homeUrl: 'https://brujula.example.com/',
           sessionExpired: false,
+          appPaused: false,
         },
       });
     });

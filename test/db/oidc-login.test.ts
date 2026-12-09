@@ -88,7 +88,7 @@ describe('AUT-6 login de punta a punta (lado servicio)', () => {
     const details = await browser.request(`${stack.baseUrl}/v1/portal/interactions/${interactionId}`);
     expect(details.status).toBe(200);
     expect(await details.json()).toEqual({
-      data: { interactionId, clientName: 'Brújula', mode: 'login', signupAllowed: true, homeUrl: 'http://localhost:5173/', sessionExpired: false },
+      data: { interactionId, clientName: 'Brújula', mode: 'login', signupAllowed: true, homeUrl: 'http://localhost:5173/', sessionExpired: false, appPaused: false },
     });
 
     const login = await browser.request(`${stack.baseUrl}/v1/portal/sessions`, {
@@ -396,7 +396,7 @@ describe('AUT-6 login de punta a punta (lado servicio)', () => {
     await stack.db.query("UPDATE application_accesses SET status = 'suspended'");
     const denied = await runAuthorization(stack, new Browser());
     expect(denied.loginResponse?.status).toBe(200);
-    expect(denied.loginResponse?.body).toEqual({ data: { access: 'denied' } });
+    expect(denied.loginResponse?.body).toEqual({ data: { access: 'denied', reason: 'blocked' } }); // AUT-22 D5
     expect(denied.error).toBeUndefined();
     expect(denied.code).toBeUndefined();
     expect(await count("SELECT count(*) AS n FROM oidc_payloads WHERE kind = 'AuthorizationCode'")).toBe(0);

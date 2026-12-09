@@ -1,4 +1,5 @@
 import { authorizeClient, findApplicationSignupInfo, type Queryable } from '../access/authorize-client.ts';
+import { accessDenialReason, type DenialReason } from '../access/denial-reason.ts';
 import { linkApplication } from '../access/link-application.ts';
 import { recordAuditEvent } from '../audit/audit-events.ts';
 import { auditEmailHash } from '../identity/email.ts';
@@ -35,7 +36,7 @@ type VerifyResult =
   | { next: 'profile' }
   | {
       next: 'continue'; userId: string;
-      account: { access: 'granted' | 'denied'; addedApp: string | null; otherApps: string[] };
+      account: { access: 'granted' | 'denied'; reason?: DenialReason; addedApp: string | null; otherApps: string[] };
     };
 
 const requireVerified = (challenge: Challenge | undefined, now: Date): Challenge => {
@@ -168,12 +169,14 @@ export const createSignupService = ({ db, mailer, codeKey, clock, hashLimiter }:
       if (outcome.type === 'profile') return { next: 'profile' };
       if (outcome.type === 'unavailable') throw new SignupError('ACCOUNT_UNAVAILABLE');
       const access = await authorizeClient(db, outcome.userId, ctx.clientId);
+      // AUT-22 D5: el código ya se probó correcto (la persona está autenticada); recién acá sale el motivo.
+      const reason = access ? null : await accessDenialReason(db, outcome.userId, ctx.clientId);
       return {
         next: 'continue', userId: outcome.userId,
         account: access
           ? { access: 'granted', addedApp: outcome.addedAccess ? access.applicationName : null,
               otherApps: await listOtherApps(db, outcome.userId, access.applicationId) }
-          : { access: 'denied', addedApp: null, otherApps: [] },
+          : { access: 'denied', ...(reason === null ? {} : { reason }), addedApp: null, otherApps: [] },
       };
     },
 

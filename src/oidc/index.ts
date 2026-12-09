@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import Provider, { errors, interactionPolicy } from 'oidc-provider';
 
 import { authorizeClient } from '../access/authorize-client.ts';
+import { touchLastLogin } from '../access/last-login.ts';
 import { ensureOpenAccess } from '../access/open-access.ts';
 import { recordAuditEvent } from '../audit/audit-events.ts';
 import { describeRequestError } from '../observability/logger.ts';
@@ -133,6 +134,8 @@ export const createOidc = (options: OidcOptions): Oidc => {
         ...(isRefresh && typeof token.iiat === 'number' ? { familyStartedAt: token.iiat } : {}),
       });
       if (!valid) return undefined;
+      // AUT-22 D7: el canje del code es el momento en que la app recibió a la persona (el refresh no cuenta).
+      if (token.kind === 'AuthorizationCode') await touchLastLogin(db, sub, token.clientId, new Date());
       // T8: exp atado al instante de la decisión.
       ctx.state ??= {};
       ctx.state.tDecision = epoch();
