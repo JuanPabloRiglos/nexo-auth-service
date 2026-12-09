@@ -35,6 +35,16 @@ export const createMigratedDb = async (): Promise<EphemeralDb> => {
       singleTransaction: true,
       log: () => undefined,
     });
+    // `run_on` sale de NOW() y el reloj de la VM de Docker retrocede: un salto ENTRE dos llamadas (up y down siguiente)
+    // deja una fila antes que `identity` y checkOrder falla. Con todo en 'epoch' el orden lo define `id` (serial) y la
+    // próxima migración registrada (NOW() > epoch) queda última. checkOrder sigue activo.
+    const history = new pg.Client({ connectionString: url });
+    await history.connect();
+    try {
+      await history.query("UPDATE pgmigrations SET run_on = 'epoch'");
+    } finally {
+      await history.end();
+    }
   };
   const drop = async (): Promise<void> => {
     const cleanup = new pg.Client({ connectionString: withDatabase(testDatabaseUrl(), 'postgres') });
