@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { Type } from 'typebox';
 
 import { authorizeClient, findApplicationSignupInfo } from '../access/authorize-client.ts';
+import { accessDenialReason } from '../access/denial-reason.ts';
 import { parseHomeUrl } from '../access/home-url.ts';
 import { ensureOpenAccess } from '../access/open-access.ts';
 import { recordAuditEvent } from '../audit/audit-events.ts';
@@ -112,6 +113,8 @@ export const registerPortalRoutes = (app: FastifyInstance, deps: PortalDeps): vo
         // AUT-7 D3: la columna se revalida; nunca se arma con datos del request.
         homeUrl: parseHomeUrl(appInfo.homeUrl),
         sessionExpired,
+        // AUT-22 D6: la app está en pausa (el Portal muestra L2).
+        appPaused: appInfo.appPaused,
       },
     });
   });
@@ -225,7 +228,11 @@ export const registerPortalRoutes = (app: FastifyInstance, deps: PortalDeps): vo
       });
       // AUT-7 D1: sin acceso se avisa al Portal y NO se resuelve la interacción: ni denyInteraction,
       // ni finishLogin, ni sesión central nueva. La interacción vence sola (ttl.Interaction).
-      if (!access) return reply.header('cache-control', 'no-store').send({ data: { access: 'denied' } });
+      // AUT-22 D5 (AUTH-012 d16): el motivo sale solo acá, después de autenticar; sin motivo, el body es el de siempre.
+      if (!access) {
+        const reason = await accessDenialReason(db, result.userId, interaction.clientId);
+        return reply.header('cache-control', 'no-store').send({ data: reason === null ? { access: 'denied' } : { access: 'denied', reason } });
+      }
       const continuation = await oidc.finishLogin(request.raw, reply.raw, result.userId);
       return reply.header('cache-control', 'no-store').send({ data: { access: 'granted', continuation } });
     },

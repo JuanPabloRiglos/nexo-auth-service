@@ -130,7 +130,8 @@ describe('AUT-21 acceso abierto: login con contraseña y SSO', () => {
           await stack.db.query("UPDATE memberships SET status = 'suspended' WHERE user_id = $1", [id]);
         }
         const { res } = await login(email);
-        expect(res.body, table).toEqual({ data: { access: 'denied' } });
+        // AUT-22 D5: solo el acceso suspendido (con la Membership activa) suma el motivo `blocked`.
+        expect(res.body, table).toEqual({ data: { access: 'denied', ...(table === 'application_accesses' ? { reason: 'blocked' } : {}) } });
         const state = await links(id);
         expect(table === 'memberships' ? state.memberships : state.accesses, table).toEqual(['suspended']);
         if (table === 'memberships') expect(state.accesses).toEqual([]);

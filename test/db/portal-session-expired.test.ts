@@ -80,7 +80,7 @@ describe('AUT-19 sessionExpired', () => {
     advance(31 * MIN);
     const { data } = await interactionAfter(browser);
     expect(data.sessionExpired).toBe(true);
-    expect(Object.keys(data).toSorted((x, y) => x.localeCompare(y))).toEqual(['clientName', 'homeUrl', 'interactionId', 'mode', 'sessionExpired', 'signupAllowed']);
+    expect(Object.keys(data).toSorted((x, y) => x.localeCompare(y))).toEqual(['appPaused', 'clientName', 'homeUrl', 'interactionId', 'mode', 'sessionExpired', 'signupAllowed']);
     expect(JSON.stringify(data)).not.toContain(EMAIL);
     expect(JSON.stringify(data)).not.toContain(stack.userId);
   });

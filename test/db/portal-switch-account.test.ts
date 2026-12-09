@@ -186,7 +186,7 @@ describe('AUT-19 switch-account', () => {
     const browser = new Browser();
     const uid = await startInteraction(stack, browser);
     const denied = await postLogin(stack, browser, uid, EMAIL, PASSWORD);
-    expect(denied.body).toEqual({ data: { access: 'denied' } });
+    expect(denied.body).toEqual({ data: { access: 'denied', reason: 'blocked' } }); // AUT-22 D5
 
     const res = await switchAccount(browser, uid);
     expect(res.status).toBe(200);

@@ -31,7 +31,10 @@ export type ThrottleScope =
   | 'signup_email'
   | 'signup_ip'
   | 'signup_verify_ip'
-  | 'signup_verify_email';
+  | 'signup_verify_email'
+  // AUT-22 D2: frenos de la Consola.
+  | 'account_write'
+  | 'app_create';
 export type ThrottleDecision = { allowed: true } | { allowed: false; retryAfterS: number };
 
 const INTERVAL = (param: string): string => `make_interval(secs => ${param}::double precision)`;

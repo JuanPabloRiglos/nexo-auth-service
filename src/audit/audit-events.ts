@@ -13,7 +13,19 @@ export type AuditAction =
   | 'auth.logout'
   | 'auth.user.suspended'
   | 'auth.user.reactivated'
-  | 'auth.access.self_granted';
+  | 'auth.access.self_granted'
+  // AUT-22 D2: acciones de la Consola (AUT-23 a AUT-28).
+  | 'app.created'
+  | 'app.updated'
+  | 'app.secret_rotated'
+  | 'app.paused'
+  | 'app.resumed'
+  | 'app.deleted'
+  | 'app.suspended'
+  | 'app.unsuspended'
+  | 'app.owner_assigned'
+  | 'app.person.blocked'
+  | 'app.person.reactivated';
 
 export type AuditEvent = {
   action: AuditAction;
@@ -26,6 +38,8 @@ export type AuditEvent = {
     // AUT-18 D5: opcional (la suspensión por CLI no tiene client).
     clientId?: string | null;
     targetUserId?: string;
+    // AUT-22 D2: nombres de los campos cambiados (nunca los valores).
+    fields?: string[];
     reason?:
       | 'unknown_email'
       | 'bad_password'
@@ -35,12 +49,13 @@ export type AuditEvent = {
       | 'expired'
       | 'exhausted'
       | 'rp_logout'
-      | 'switch_account';
+      | 'switch_account'
+      | 'account_logout';
     access?: 'granted' | 'denied';
     addedAccess?: boolean;
     accountExists?: boolean;
     // AUT-21 D4: camino por el que una app abierta sumó el acceso (AUT-18 suma 'cli').
-    via?: 'password' | 'sso' | 'cli';
+    via?: 'password' | 'sso' | 'cli' | 'console';
   };
 };
 

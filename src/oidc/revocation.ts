@@ -25,6 +25,25 @@ export const revokeAccount = async (client: Pick<Db, 'query'>, userId: string): 
   return res.rowCount ?? 0;
 };
 
+// AUT-22 D8: borra los Grants, codes, access y refresh tokens de UN client (y, con `accountId`, solo los de esa
+// persona en ese client). No toca Session ni Interaction: la sesión central y las demás apps siguen. Corre dentro de la
+// transacción del llamador (AUT-25, AUT-26, AUT-27). Borrar no es reuse: el refresh borrado da `invalid_grant` y no
+// audita. Devuelve cuántas filas borró.
+export const revokeClientArtifacts = async (
+  client: Pick<Db, 'query'>,
+  params: { clientId: string; accountId?: string },
+): Promise<number> => {
+  const values: string[] = [params.clientId];
+  if (params.accountId !== undefined) values.push(params.accountId);
+  const res = await client.query(
+    `DELETE FROM oidc_payloads
+      WHERE kind IN ('Grant', 'AuthorizationCode', 'AccessToken', 'RefreshToken')
+        AND payload->>'clientId' = $1${params.accountId === undefined ? '' : ' AND account_id = $2'}`,
+    values,
+  );
+  return res.rowCount ?? 0;
+};
+
 // Devuelve false si la Session ya no existía (otro cierre ganó): nada que revocar ni auditar, ROLLBACK.
 export const revokeCentralSession = async (db: Db, params: CentralRevocation): Promise<boolean> => {
   const { sessionUid, grantIds, userId, reason, clientId, now, requestId, ip } = params;

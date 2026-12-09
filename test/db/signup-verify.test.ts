@@ -157,7 +157,8 @@ describe('Verificar código de registro', () => {
     try {
       const result = await flow.post('/verify', { code: flow.code });
       expect(result.status).toBe(200);
-      expect(result.body.data?.account).toEqual({ access: 'denied', addedApp: null, otherApps: [] });
+      // AUT-22 D5: el motivo (`blocked`) lo prueba el caso AUT-22-AC5 de abajo; acá solo la forma de AUT-15.
+      expect(result.body.data?.account).toMatchObject({ access: 'denied', addedApp: null, otherApps: [] });
       const end = await flow.browser.follow(app.baseUrl + result.body.data!.continuation);
       expect(end.callback?.searchParams.get('error')).toBe('access_denied');
       const { rows } = await app.db.query('SELECT status FROM application_accesses');
@@ -169,6 +170,52 @@ describe('Verificar código de registro', () => {
         'INSERT INTO application_accesses (tenant_id, membership_id, application_id) SELECT tenant_id, id, $1 FROM memberships WHERE user_id = $2 ON CONFLICT DO NOTHING',
         [app.applicationId, app.userId],
       );
+    }
+  });
+
+  it('AUT-22-AC5: cuenta existente con acceso suspendido -> reason blocked, addedApp null y otherApps vacío', async () => {
+    const app = stack();
+    const flow = await issue(EMAIL);
+    await app.db.query("UPDATE application_accesses SET status = 'suspended'");
+    try {
+      const result = await flow.post('/verify', { code: flow.code });
+      expect(result.status).toBe(200);
+      expect(result.body.data?.next).toBe('continue');
+      expect(result.body.data?.account).toEqual({ access: 'denied', reason: 'blocked', addedApp: null, otherApps: [] });
+    } finally {
+      await app.db.query("UPDATE application_accesses SET status = 'active'");
+    }
+  });
+
+  it('AUT-22-AC5: con la Membership suspendida (sin acceso) no hay reason', async () => {
+    const app = stack();
+    const flow = await issue(EMAIL);
+    await app.db.query('DELETE FROM application_accesses');
+    await app.db.query("UPDATE memberships SET status = 'suspended'");
+    try {
+      const result = await flow.post('/verify', { code: flow.code });
+      expect(result.body.data?.account).toEqual({ access: 'denied', addedApp: null, otherApps: [] });
+    } finally {
+      await app.db.query("UPDATE memberships SET status = 'active'");
+      await app.db.query(
+        'INSERT INTO application_accesses (tenant_id, membership_id, application_id) SELECT tenant_id, id, $1 FROM memberships WHERE user_id = $2 ON CONFLICT DO NOTHING',
+        [app.applicationId, app.userId],
+      );
+    }
+  });
+
+  it('AUT-22-AC5: con el código incorrecto y el acceso suspendido, el error de siempre sin reason', async () => {
+    const app = stack();
+    const flow = await issue(EMAIL);
+    await app.db.query("UPDATE application_accesses SET status = 'suspended'");
+    try {
+      const result = await flow.post('/verify', { code: wrongCode(flow.code) });
+      expect(result.status).toBe(400);
+      expect(result.body.error?.code).toBe('CODE_INVALID');
+      expect(JSON.stringify(result.body)).not.toContain('reason');
+      expect(JSON.stringify(result.body)).not.toContain('blocked');
+    } finally {
+      await app.db.query("UPDATE application_accesses SET status = 'active'");
     }
   });
 
