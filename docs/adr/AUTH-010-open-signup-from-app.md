@@ -93,3 +93,7 @@ Los dos riesgos que motivaron AUTH-009 siguen ahí:
 
 Invitaciones (S3), recuperación de contraseña (S4), MFA, verificación de un email nuevo para una cuenta existente (cambio de
 email) y proveedor SMTP de producción.
+
+## Matizado por AUTH-012 d21 (2026-12-09)
+
+El alta silenciosa por SSO (d9) vale solo para apps `first_party` (marcadas por el operador). En una app de otra persona la primera vez se entra con la contraseña o el código (AUT-28).

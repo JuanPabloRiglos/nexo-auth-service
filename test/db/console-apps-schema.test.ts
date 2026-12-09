@@ -122,7 +122,7 @@ describe('migración console-apps (AUT-22 D1)', () => {
   it('AUT-22-AC1: el down deja el esquema como antes (sin filas nuevas) y el up lo restaura', async () => {
     await client.query('TRUNCATE audit_events, login_throttle');
     await client.query("UPDATE applications SET status = 'active'");
-    await db.migrate('down');
+    await db.migrate('down', 2); // Primero AUT-28 (first-party), luego esta.
     expect(await indexNames()).toEqual([]);
     const cols = await client.query(
       `SELECT table_name, column_name FROM information_schema.columns

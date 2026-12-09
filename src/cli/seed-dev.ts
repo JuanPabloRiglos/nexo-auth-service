@@ -59,7 +59,7 @@ const seedInTransaction = async (
 
   // Application (clave: tenant + slug).
   const app = await client.query<{ id: string }>(
-    `INSERT INTO applications (tenant_id, slug, name, self_signup, home_url) VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO applications (tenant_id, slug, name, self_signup, home_url, first_party) VALUES ($1, $2, $3, $4, $5, true)
      ON CONFLICT (tenant_id, slug) DO NOTHING RETURNING id`,
     [seed.tenantId, seed.appSlug, seed.appName, seed.selfSignup, seed.homeUrl],
   );
@@ -71,7 +71,7 @@ const seedInTransaction = async (
       [seed.tenantId, seed.appSlug],
     );
     applicationId = found.rows[0]?.id as string;
-    await client.query('UPDATE applications SET self_signup = $1, home_url = $2 WHERE id = $3', [
+    await client.query('UPDATE applications SET self_signup = $1, home_url = $2, first_party = true WHERE id = $3', [
       seed.selfSignup,
       seed.homeUrl,
       applicationId,

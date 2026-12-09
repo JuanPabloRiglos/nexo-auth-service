@@ -55,10 +55,10 @@ describe('AUT-21 acceso abierto: login con contraseña y SSO', () => {
     return { browser, uid, res: await postLogin(stack, browser, uid, email, password, headers) };
   };
   // Segunda app del mismo tenant con su client (misma redirect URI que Brújula).
-  const addOtherApp = async (selfSignup: boolean): Promise<string> => {
+  const addOtherApp = async (selfSignup: boolean, firstParty: boolean): Promise<string> => {
     const app = (await rows(
-      `INSERT INTO applications (tenant_id, slug, name, self_signup) VALUES ($1, 'otra', 'Otra', $2) RETURNING id`,
-      [TENANT_ID, selfSignup])) [0].id as string;
+      `INSERT INTO applications (tenant_id, slug, name, self_signup, first_party) VALUES ($1, 'otra', 'Otra', $2, $3) RETURNING id`,
+      [TENANT_ID, selfSignup, firstParty]))[0].id as string;
     const client = (await rows(
       "INSERT INTO oauth_clients (application_id, client_id, client_type, secret_hash) VALUES ($1, $2, 'confidential', $3) RETURNING id",
       [app, OTRA, Buffer.alloc(32)]))[0].id as string;
@@ -210,7 +210,7 @@ describe('AUT-21 acceso abierto: login con contraseña y SSO', () => {
     afterEach(dropOtherApp);
 
     it('AUT-21-AC6/AC11: sesión central válida + app abierta -> code sin pasar por el login; via sso, request_id, ip=último XFF, emailHash null', async () => {
-      const otra = await addOtherApp(true);
+      const otra = await addOtherApp(true, true);
       const browser = await centralSession();
       browser.defaultHeaders = { 'x-forwarded-for': '198.51.100.1, 203.0.113.7' };
       const flow = await sso(browser);
@@ -228,7 +228,7 @@ describe('AUT-21 acceso abierto: login con contraseña y SSO', () => {
       ['revocada', "UPDATE sso_sessions SET revoked_at = now(), revoke_reason = 'logout'"],
       ['vencida por inactividad', "UPDATE sso_sessions SET last_seen_at = now() - interval '1 day'"],
     ])('AUT-21-AC6: sesión central %s -> pide login y no crea filas', async (_n, sql) => {
-      const otra = await addOtherApp(true);
+      const otra = await addOtherApp(true, true);
       const browser = await centralSession();
       await stack.db.query(sql);
       const flow = await sso(browser);
@@ -239,7 +239,7 @@ describe('AUT-21 acceso abierto: login con contraseña y SSO', () => {
     });
 
     it('AUT-21-AC6: prompt=login con sesión válida a app abierta -> pide login sin alta silenciosa; el alta llega con via password', async () => {
-      const otra = await addOtherApp(true);
+      const otra = await addOtherApp(true, true);
       const browser = await centralSession();
       const flow = await sso(browser, { prompt: 'login' });
       expect(flow.code).toBeUndefined();
@@ -254,7 +254,7 @@ describe('AUT-21 acceso abierto: login con contraseña y SSO', () => {
     });
 
     it('AUT-21-AC6b: prompt=none con sesión válida y app abierta -> code y via sso', async () => {
-      await addOtherApp(true);
+      await addOtherApp(true, true);
       const browser = await centralSession();
       const flow = await sso(browser, { prompt: 'none' });
       expect(flow.code).toBeTruthy();
@@ -262,7 +262,7 @@ describe('AUT-21 acceso abierto: login con contraseña y SSO', () => {
     });
 
     it('AUT-21-AC6b: prompt=none a app cerrada o con sesión vencida -> login_required, sin filas ni evento', async () => {
-      const otra = await addOtherApp(false);
+      const otra = await addOtherApp(false, true);
       const browser = await centralSession();
       const closed = await sso(browser, { prompt: 'none' });
       expect(closed.error).toBe('login_required');
@@ -274,8 +274,47 @@ describe('AUT-21 acceso abierto: login con contraseña y SSO', () => {
       expect(await events('auth.access.self_granted')).toHaveLength(0);
     });
 
+    it('AUT-28-AC1: app de terceros (first_party=false), primera vez, SSO -> pide login; con prompt=none, login_required; sin filas ni self_granted', async () => {
+      const otra = await addOtherApp(true, false);
+      const browser = await centralSession();
+      const flow = await sso(browser);
+      expect(flow.code).toBeUndefined();
+      expect(flow.interactionUrl).toMatch(/\/login\/[\w-]+$/);
+      const none = await sso(browser, { prompt: 'none' });
+      expect(none.error).toBe('login_required');
+      expect(none.code).toBeUndefined();
+      expect(await links(stack.userId, otra)).toEqual({ memberships: ['active'], accesses: [] });
+      expect(await events('auth.access.self_granted')).toHaveLength(0);
+    });
+
+    it('AUT-28-AC2: la primera vez se entra con la contraseña (via password) y la segunda el SSO es directo', async () => {
+      const otra = await addOtherApp(true, false);
+      const browser = await centralSession();
+      const flow = await sso(browser);
+      expect(flow.interactionUrl).toMatch(/\/login\/[\w-]+$/);
+      const res = await postLogin(stack, browser, flow.interactionUrl!.split('/').pop()!, EMAIL, PASSWORD);
+      expect(res.body.data.access).toBe('granted');
+      expect((await links(stack.userId, otra)).accesses).toEqual(['active']);
+      expect((await events('auth.access.self_granted')).map((e) => e.metadata.via)).toEqual(['password']);
+      const second = await sso(browser);
+      expect(second.code).toBeTruthy();
+      expect(second.interactionUrl).toBeUndefined();
+      expect((await events('auth.access.self_granted'))).toHaveLength(1);
+    });
+
+    it('AUT-28-AC3: las apps de NEXO (first_party=true: Brújula del seed y otra marcada) siguen con alta silenciosa por SSO', async () => {
+      expect(await rows('SELECT first_party FROM applications WHERE id = $1', [stack.applicationId])).toEqual([{ first_party: true }]);
+      const otra = await addOtherApp(true, true);
+      expect(await rows('SELECT first_party FROM applications WHERE id = $1', [otra])).toEqual([{ first_party: true }]);
+      const browser = await centralSession();
+      const flow = await sso(browser);
+      expect(flow.code).toBeTruthy();
+      expect((await links(stack.userId, otra)).accesses).toEqual(['active']);
+      expect((await events('auth.access.self_granted')).map((e) => e.metadata.via)).toEqual(['sso']);
+    });
+
     it('AUT-21-AC10: SSO a app cerrada con sesión válida -> pide login; sin filas ni evento', async () => {
-      const otra = await addOtherApp(false);
+      const otra = await addOtherApp(false, true);
       const browser = await centralSession();
       const flow = await sso(browser);
       expect(flow.code).toBeUndefined();
@@ -285,7 +324,7 @@ describe('AUT-21 acceso abierto: login con contraseña y SSO', () => {
     });
 
     it('AUT-21-AC4: SSO con acceso suspendido en app abierta no lo reactiva', async () => {
-      const otra = await addOtherApp(true);
+      const otra = await addOtherApp(true, true);
       await stack.db.query(
         `INSERT INTO application_accesses (tenant_id, membership_id, application_id, status)
          SELECT tenant_id, id, $1, 'suspended' FROM memberships WHERE user_id = $2`, [otra, stack.userId]);
@@ -297,7 +336,7 @@ describe('AUT-21 acceso abierto: login con contraseña y SSO', () => {
     });
 
     it('AUT-21-AC6: el usuario suspendido con sesión central no se da de alta por SSO', async () => {
-      const otra = await addOtherApp(true);
+      const otra = await addOtherApp(true, true);
       const browser = await centralSession();
       await stack.db.query("UPDATE users SET status = 'suspended' WHERE id = $1", [stack.userId]);
       try {
