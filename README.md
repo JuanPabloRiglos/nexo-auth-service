@@ -47,6 +47,14 @@ pnpm user:suspend persona@example.com
 pnpm user:reactivate persona@example.com
 ```
 
+Suspender o reactivar la app de otra persona y asignar dueño a una app existente (p. ej. Brújula, creada por el seed) en local. Salida: `suspended|reactivated app <clientId>`, `unchanged app <clientId> (already <status>)`, `owner set app <clientId> user <uuid>` (con ` (replaced owner <uuid>)` si había dueño; nunca el email). `app:owner` rechaza (`user is not active`, exit 1) a un user suspendido o con membership o acceso a esa app no activos, y permite apps suspendidas o pausadas sin cambiarles el estado. Suspender corta todo lo renovable del client; reactivar siempre deja `active` (una app pausada por su dueño no se reactiva). `app:owner` exige un client con exactamente una redirect URI y a lo sumo una de post-logout, y no usarlo contra una base sin la migración `applications-first-party` (AUT-28):
+
+```sh
+pnpm app:suspend brujula-dev
+pnpm app:reactivate brujula-dev
+pnpm app:owner brujula-dev persona@example.com
+```
+
 Dejar listo el client reservado de la consola ("Tu cuenta NEXO", AUTH-012). `pnpm db:seed` ya lo hace al final; en un entorno sin seed, y cada vez que cambia `OIDC_ISSUER`, correr (idempotente; imprime `account client created|updated|unchanged`):
 
 ```sh

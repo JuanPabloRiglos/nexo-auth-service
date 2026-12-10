@@ -89,3 +89,5 @@ pnpm app:owner <clientId> <email>      # … owner <clientId> <email>
 ## 📈 Progreso
 
 - 2026-12-09: issue armado por el orquestador (Opus) sobre AUTH-012.
+- 2026-12-10: implementado (sin commitear): `src/account/app-admin.ts`, `src/cli/app-admin.ts`, scripts `app:*`, tests `test/db/app-admin.test.ts` y `app-admin-cli.test.ts` (AC1 a AC5, AC7, AC8), README, contratos, CLAUDE.md y CHANGELOG. Desvío: una app suspendida da `invalid_client` (401) en el refresh, no `invalid_grant`, porque el `ClientStore` no la devuelve; el refresh queda igual rechazado. Falta: revisión.
+- 2026-12-10: decisiones del coordinador aplicadas: `app:owner` rechaza user suspendido o con membership/acceso no activos (`user is not active`, sin cambios ni auditoría; sin credencial pero activo se permite), permite apps suspendidas/pausadas sin tocar el estado, y audita `previousOwnerUserId` (la CLI avisa `(replaced owner <uuid>)`). Tests en AC3. Desvío aceptado: refresh de app suspendida da `invalid_client`.
