@@ -3,6 +3,7 @@ import { isIP } from 'node:net';
 import { Ajv } from 'ajv';
 import { Type } from 'typebox';
 
+import { isPlainAddress, isReservedDomain } from '../mail/recipient-policy.ts';
 import { parseTrustedProxies, type IsTrusted } from '../security/trusted-proxies.ts';
 
 // Un error de config nombra el campo (path) y el motivo, NUNCA el valor: DATABASE_URL trae
@@ -37,7 +38,14 @@ export type AuthConfig = Readonly<{
   hash: Readonly<{ concurrency: number; queue: number }>;
   requestLimitPerMin: number;
   // AUT-14: correo saliente (SMTP) y clave HMAC para códigos de registro.
-  mail: Readonly<{ smtpUrl: string; from: string }>;
+  // AUT-30 D6/D7: `sandbox` solo entrega a dominios reservados y a `allowedRecipients`; `live` solo en producción.
+  mail: Readonly<{
+    smtpUrl: string;
+    from: string;
+    delivery: 'sandbox' | 'live';
+    allowedRecipients: readonly string[];
+    timeoutMs: number;
+  }>;
   signupCodeKey: string;
   // AUT-32: clave HMAC de los digests de email e IP; retención de auditoría y limpieza de filas vencidas.
   piiHashKey: string;
@@ -98,10 +106,14 @@ const EnvSchema = Type.Object({
   OIDC_ISSUER: Type.String({ minLength: 1 }),
   OIDC_JWKS: Type.String({ minLength: 1 }),
   OIDC_COOKIE_KEYS: Type.String({ minLength: 1 }),
-  OIDC_LOGOUT_UI: Type.Optional(Type.Enum(['library', 'portal'], { default: 'library' })),
+  OIDC_LOGOUT_UI: Type.Optional(Type.Enum(['library', 'portal'], { default: 'portal' })),
   ACCOUNT_CLIENT_ID: Type.Optional(Type.String({ pattern: '^[a-z0-9-]{3,64}$', default: 'nexo-cuenta' })),
   MAIL_SMTP_URL: Type.String({ minLength: 1 }),
   MAIL_FROM: Type.String({ minLength: 1 }),
+  // AUT-30 D6: sin default a propósito: en producción el entorno tiene que decidir (se valida en `loadConfig`).
+  MAIL_DELIVERY: Type.Optional(Type.Enum(['sandbox', 'live'])),
+  MAIL_ALLOWED_RECIPIENTS: Type.Optional(Type.String()),
+  MAIL_TIMEOUT_MS: Type.Optional(Type.String({ pattern: INT, default: '5000' })),
   SIGNUP_CODE_KEY: Type.String({ minLength: 1 }),
   PII_HASH_KEY: Type.String({ minLength: 1 }),
   AUDIT_RETENTION_DAYS: Type.Optional(Type.String({ pattern: INT, default: '90' })),
@@ -237,6 +249,57 @@ const checkMailSmtpUrl = (value: string): string | undefined => {
   return undefined;
 };
 
+const LOOPBACK_SMTP_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '0.0.0.0', '[::]']);
+
+// AUT-30 D6: reglas extra de `MAIL_SMTP_URL` en `live`. Nunca cita el valor ni el error de `new URL()` / `decodeURIComponent`.
+const checkLiveSmtpUrl = (value: string): string | undefined => {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return 'must be an smtp or smtps URL';
+  }
+  let user: string;
+  let pass: string;
+  try {
+    user = decodeURIComponent(url.username);
+    pass = decodeURIComponent(url.password);
+  } catch {
+    return 'must carry a valid user and password in live';
+  }
+  if (user === '' || pass === '') return 'must carry a user and password in live';
+  if (url.search !== '' || url.hash !== '' || value.includes('?') || value.includes('#')) {
+    return 'must not have query or fragment';
+  }
+  const hostname = url.hostname.toLowerCase();
+  if (LOOPBACK_SMTP_HOSTS.has(hostname) || hostname.startsWith('127.') || hostname.endsWith('.localhost')) {
+    return 'must not point to a loopback host in live';
+  }
+  return undefined;
+};
+
+// Dominio de `MAIL_FROM` (`Nombre <a@dominio>` o `a@dominio`): lo que sigue a la última arroba, sin el `>`.
+const mailFromDomain = (value: string): string => {
+  const at = value.lastIndexOf('@');
+  return at < 0 ? '' : value.slice(at + 1).replace(/>\s*$/, '').trim().toLowerCase();
+};
+
+// AUT-30 D6: `persona@dominio` exacta o `@dominio`; separadas por coma, sin vacías. Devuelve la lista normalizada.
+const parseAllowedRecipients = (value: string): string[] | undefined => {
+  if (value.trim() === '') return [];
+  const entries = value.split(',').map((e) => e.trim().toLowerCase());
+  for (const entry of entries) {
+    const at = entry.indexOf('@');
+    if (at < 0) return undefined;
+    const local = entry.slice(0, at);
+    const domain = entry.slice(at + 1);
+    // Con parte local es una dirección llana; sin ella (`@dominio`) solo se mira el dominio.
+    const valid = local === '' ? isPlainAddress(`x@${domain}`) : isPlainAddress(entry);
+    if (!valid || !domain.includes('.') || domain.startsWith('.') || domain.endsWith('.')) return undefined;
+  }
+  return entries;
+};
+
 // AUT-14 D4: 3-254 chars, sin ningún carácter de control (\u0000-\u001F, \u007F) por header injection.
 const checkMailFrom = (value: string): string | undefined => {
   if (value.length < 3 || value.length > 254) return 'must be between 3 and 254 characters';
@@ -367,6 +430,37 @@ export const loadConfig = (env: Env): LoadConfigResult => {
     const reason = checkMailFrom(input.MAIL_FROM);
     if (reason) errors.push({ path: '/MAIL_FROM', reason });
   }
+  // AUT-30 D6: entrega de correo. En producción el entorno decide (sin default); fuera de producción es `sandbox`.
+  if (input.NODE_ENV === 'production' && input.MAIL_DELIVERY === undefined) {
+    errors.push({ path: '/MAIL_DELIVERY', reason: 'is required when NODE_ENV is production' });
+  }
+  const delivery: 'sandbox' | 'live' = input.MAIL_DELIVERY === 'live' ? 'live' : 'sandbox';
+  if (delivery === 'live') {
+    if (input.NODE_ENV !== 'production') {
+      errors.push({ path: '/MAIL_DELIVERY', reason: 'live requires NODE_ENV=production' });
+    }
+    if (input.MAIL_SMTP_URL && !errors.some((e) => e.path === '/MAIL_SMTP_URL')) {
+      const reason = checkLiveSmtpUrl(input.MAIL_SMTP_URL);
+      if (reason) errors.push({ path: '/MAIL_SMTP_URL', reason });
+    }
+    if (input.MAIL_FROM && isReservedDomain(mailFromDomain(input.MAIL_FROM))) {
+      errors.push({ path: '/MAIL_FROM', reason: 'must not use a reserved domain in live' });
+    }
+    if ((input.MAIL_ALLOWED_RECIPIENTS ?? '').trim() !== '') {
+      errors.push({ path: '/MAIL_ALLOWED_RECIPIENTS', reason: 'only applies to sandbox delivery' });
+    }
+  }
+  let allowedRecipients: string[] = [];
+  if (delivery === 'sandbox' && input.MAIL_ALLOWED_RECIPIENTS !== undefined) {
+    const parsed = parseAllowedRecipients(input.MAIL_ALLOWED_RECIPIENTS);
+    if (parsed === undefined) {
+      errors.push({ path: '/MAIL_ALLOWED_RECIPIENTS', reason: 'must be comma separated user@domain or @domain entries' });
+    } else allowedRecipients = parsed;
+  }
+  const mailTimeoutMs = Number(input.MAIL_TIMEOUT_MS);
+  if (/^[0-9]+$/.test(input.MAIL_TIMEOUT_MS ?? '') && (mailTimeoutMs < 1000 || mailTimeoutMs > 30000)) {
+    errors.push({ path: '/MAIL_TIMEOUT_MS', reason: 'must be between 1000 and 30000' });
+  }
   if (input.SIGNUP_CODE_KEY && !/^[A-Za-z0-9_-]{43,}$/.test(input.SIGNUP_CODE_KEY)) {
     errors.push({ path: '/SIGNUP_CODE_KEY', reason: 'must be at least 43 base64url characters' });
   }
@@ -407,7 +501,13 @@ export const loadConfig = (env: Env): LoadConfigResult => {
       login: Object.freeze({ emailLimit, ipLimit, windowS }),
       hash: Object.freeze({ concurrency: hashConcurrency, queue: hashQueue }),
       requestLimitPerMin,
-      mail: Object.freeze({ smtpUrl: input.MAIL_SMTP_URL as string, from: input.MAIL_FROM as string }),
+      mail: Object.freeze({
+        smtpUrl: input.MAIL_SMTP_URL as string,
+        from: input.MAIL_FROM as string,
+        delivery,
+        allowedRecipients: Object.freeze(allowedRecipients),
+        timeoutMs: mailTimeoutMs,
+      }),
       signupCodeKey: input.SIGNUP_CODE_KEY as string,
       piiHashKey: input.PII_HASH_KEY as string,
       auditRetentionDays,

@@ -1,0 +1,70 @@
+# Edge de NEXO Auth: Auth y Portal como UN sitio (AUT-30 D9). Es la plantilla de PRODUCCIÓN: en staging local la
+# probamos tal cual y se sube sin cambios; solo cambian las variables de entorno (ver docs/runbooks/deploy.md):
+#   PUBLIC_HOST   auth.localhost            -> el dominio público
+#   HTTPS_PORT    8443                      -> 443
+#   CADDY_TLS     internal                  -> el email de ACME (Let's Encrypt)
+#   HSTS_MAX_AGE  0                         -> 31536000 al subir
+# Cumple AUTH-013 d6: Caddy pisa X-Forwarded-For/Proto/Host (reverse_proxy sin trusted_proxies), descarta el resto de las
+# cabeceras de proxy y Auth confía solo en la IP fija de este contenedor (TRUSTED_PROXIES).
+{
+	admin off
+	# No redirige HTTP a HTTPS: en staging no se publica el 80. En producción, publicarlo y sacar esta línea si se quiere el redirect.
+	auto_https disable_redirects
+	https_port {$HTTPS_PORT}
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$PUBLIC_HOST}:{$HTTPS_PORT} {
+	tls {$CADDY_TLS}
+
+	# Logs de acceso apagados (no hay directiva `log`): las URLs del flujo OIDC llevan `code` y `state`.
+
+	header Strict-Transport-Security "max-age={$HSTS_MAX_AGE}"
+
+	# Un cliente no puede falsear el origen que ven Auth y Astro.
+	request_header -Forwarded
+	request_header -X-Forwarded-Port
+	request_header -X-Forwarded-Prefix
+	request_header -X-Real-IP
+	request_header -X-Forwarded-Server
+	request_header -X-Forwarded-Ssl
+	request_header -X-Original-URL
+	request_header -X-Client-IP
+
+	# Límite de body de 32 KiB. `max_size` corta los chunked; el 413 por Content-Length se responde antes de cualquier proxy.
+	request_body {
+		max_size 32KiB
+	}
+	@too_big expression `{http.request.header.Content-Length}.matches("^[0-9]+$") && int({http.request.header.Content-Length}) > 32768`
+	handle @too_big {
+		respond "Payload Too Large" 413
+	}
+
+	# Salud solo para la red interna (compose, orquestador): desde afuera no existen.
+	@internal path /livez /readyz
+	handle @internal {
+		respond 404
+	}
+
+	@auth path /oidc/* /v1/*
+	handle @auth {
+		reverse_proxy auth:3100 {
+			health_uri /readyz
+			health_interval 5s
+		}
+	}
+
+	handle {
+		# `?` = solo si el Portal no la puso: cubre /_astro/*, que no pasa por su middleware (AUP-2). La CSP no se toca.
+		header ?X-Content-Type-Options nosniff
+		header ?X-Frame-Options DENY
+		header ?Referrer-Policy no-referrer
+		header ?Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		reverse_proxy portal:4321 {
+			health_uri /livez
+			health_interval 5s
+		}
+	}
+}

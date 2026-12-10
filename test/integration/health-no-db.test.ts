@@ -28,8 +28,10 @@ describe('health sin base de datos', () => {
     const mailer = createFakeMailer();
     app = buildApp(buildTestConfig({ DATABASE_URL: DEAD_DB, MAIL_SMTP_URL: 'smtp://127.0.0.1:1' }), { mailer });
     await app.ready();
-    expect(app.mailer).toBe(mailer);
+    // AUT-30 D6: `app.mailer` es el inyectado envuelto por el guard; un destinatario reservado llega al interno.
     expect(mailer.sent).toEqual([]);
+    await app.mailer.send({ to: 'ana@ejemplo.test', subject: 'S', text: 'T' });
+    expect(mailer.sent).toHaveLength(1);
   });
 
   it('AUT-1-AC4: livez 200 sin tocar la DB, con X-Request-Id propio', async () => {

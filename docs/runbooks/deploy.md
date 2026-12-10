@@ -1,0 +1,78 @@
+# Runbook de despliegue de nexo-auth-service (AUT-30)
+
+Auth y el Portal se despliegan como **imágenes inmutables** (`nexo-auth-service:<sha>` y `nexo-auth-portal:<sha>`) que solo
+cambian por configuración de entorno. Lo probamos todo junto en local con `ops/staging/` (ver su README) antes de subir.
+Todavía no hay servidor: lo marcado como "al subir" se completa cuando exista.
+
+## a) Variables de entorno
+
+El catálogo completo, con reglas y defaults, está en `.env.example`. Las que cambian el comportamiento de despliegue:
+
+| Variable | Producción |
+|---|---|
+| `NODE_ENV` | `production` |
+| `HOST` / `PORT` | `0.0.0.0` / `3100` (la imagen escucha en todas las interfaces, detrás de Caddy) |
+| `TRUSTED_PROXIES` | La IP fija del edge (Caddy). Obligatoria si `HOST` no es loopback |
+| `OIDC_ISSUER` | `https://<dominio>/oidc` |
+| `OIDC_JWKS`, `OIDC_COOKIE_KEYS`, `SIGNUP_CODE_KEY`, `PII_HASH_KEY` | Del gestor de secretos del host, generadas para ese entorno (`pnpm keys:dev` sirve de generador; no reuses las de local) |
+| `DATABASE_URL` | Con `nexo_auth_app` (sin DDL) |
+| `MIGRATIONS_DATABASE_URL` | Con `nexo_auth_owner`; solo la lee `db:migrate:deploy` y SOLO vive en el one-shot de migrar: el servicio, `account-setup` y el Portal no la reciben |
+| `MAIL_DELIVERY` | **Obligatoria**: `live` en producción real, `sandbox` en un staging con `NODE_ENV=production` |
+| `MAIL_SMTP_URL`, `MAIL_FROM` | Ver (b) |
+| `OIDC_LOGOUT_UI` | `portal` (default) |
+
+La contraseña del superusuario de Postgres y las del rol dueño (`nexo_auth_owner`) viven solo en el contenedor de la base y en el one-shot de migrar; el servicio recibe únicamente `DATABASE_URL` con `nexo_auth_app`. El servicio nunca migra y nunca imprime valores de config: un error nombra el campo (`/OIDC_JWKS`), no el valor.
+
+## b) Qué se carga al subir
+
+1. **Host y DNS:** el servidor, el registro A/AAAA del dominio público y los puertos 80 y 443 abiertos.
+2. **Caddy** (mismo `ops/staging/Caddyfile`, sin editarlo): `PUBLIC_HOST=<dominio>`, `HTTPS_PORT=443`, `CADDY_TLS=<email de ACME>`,
+   `HSTS_MAX_AGE=31536000`. Publicar también el 80 para el desafío ACME y sacar `auto_https disable_redirects` si se quiere redirigir.
+3. **Correo (HostGator):** `MAIL_DELIVERY=live` y `MAIL_SMTP_URL=smtps://usuario:clave@mail.<dominio>:465`. Usuario y clave con
+   percent-encoding (`@` es `%40`). `MAIL_FROM` con el dominio real (`NEXO <no-reply@<dominio>>`). En el DNS del dominio: SPF, DKIM y
+   DMARC de HostGator. Sin query ni fragmento en la URL; el transporte exige TLS >= 1.2 y no desactiva la verificación del certificado.
+4. **Secretos** en el gestor del host (no en la imagen, el repo ni los logs del build).
+5. **Imágenes:** `docker build` con `--build-arg GIT_SHA=$(git rev-parse --short HEAD)` (o `pnpm verify`), y el mismo tag para Auth y Portal.
+
+## c) Orden de despliegue y rollback
+
+1. **Migrar** (el único paso con `MIGRATIONS_DATABASE_URL`; la contraseña de superusuario no entra al contenedor): `node node_modules/node-pg-migrate/bin/node-pg-migrate.js up --migrations-dir migrations --migration-file-language sql --database-url-var MIGRATIONS_DATABASE_URL`
+   (script `db:migrate:deploy`) con la imagen nueva y el entorno del servicio más `MIGRATIONS_DATABASE_URL`.
+2. **`account-setup`:** `node src/cli/account-setup.ts` (deja listo el client de la consola; idempotente).
+3. **Servicio:** `node src/server.ts` (rolling o recreate). `/readyz` da 503 hasta que todas las migraciones del código estén
+   aplicadas: un deploy con el esquema atrasado no recibe tráfico. `/livez` y `/readyz` no se exponen afuera (Caddy responde 404).
+
+**Rollback:** volver al tag anterior. Las migraciones son expand-contract, así que el código anterior corre con el esquema nuevo
+(migraciones de más en la base no frenan `/readyz`). Nunca se baja una migración en producción sin una nota de rollback escrita en su issue.
+
+## d) Primera puesta en marcha
+
+1. **Roles, base y permisos** en el Postgres de producción, con un superusuario. Las contraseñas se cargan sin dejarlas en el historial de la shell (`read -rs NEXO_AUTH_OWNER_PASSWORD && export NEXO_AUTH_OWNER_PASSWORD`, igual para `NEXO_AUTH_APP_PASSWORD`, o desde el gestor de secretos) y llegan a `psql` por el entorno, nunca con `-v`:
+   1. `psql -v ON_ERROR_STOP=1 -d postgres -f ops/db/roles.sql` (re-correrlo rota las contraseñas).
+   2. `CREATE DATABASE nexo_auth OWNER nexo_auth_owner;` como superusuario.
+   3. `psql -v ON_ERROR_STOP=1 -d nexo_auth -v db=nexo_auth -v owner=nexo_auth_owner -v app=nexo_auth_app -f ops/db/grants.sql` (también en una base restaurada).
+   En un test o un drill, solo contra un Postgres local.
+2. Migrar (c.1) y correr `account-setup` (c.2).
+3. **Primera cuenta (la de Juan):** abrir `https://<dominio>/v1/portal/account/login?crear=1` (registro por código: necesita el correo andando).
+4. **Conectar Brújula** desde la consola con sus URIs de producción.
+5. **Marcarla de NEXO** (`first_party`, AUTH-012 d21), con SQL como `nexo_auth_owner`:
+   `UPDATE applications SET first_party = true WHERE id = (SELECT application_id FROM oauth_clients WHERE client_id = '<client>');`
+6. Cargar `client_id` y el secreto del client en el BFF de Brújula.
+
+## e) Smoke posterior al deploy
+
+- `https://<dominio>/oidc/.well-known/openid-configuration` con el `issuer` exacto; `/login/abc` lo sirve el Portal con CSP y HSTS;
+  `/livez` y `/readyz` desde afuera dan 404.
+- Registrarse o pedir un código a una dirección real: llega (con `live`) y el flujo termina.
+- **IP auditada:** hacer un login fallido desde una red conocida y comprobar con SQL (`SELECT host(ip) FROM audit_events ORDER BY occurred_at DESC LIMIT 1`)
+  que `ip` es esa IP pública, no la del edge ni la del gateway. Si sale la del edge, `TRUSTED_PROXIES` o el edge están mal.
+
+## f) Deuda conocida
+
+| Deuda | Cuándo |
+|---|---|
+| CI en GitHub (hoy el gate es `pnpm verify`, local) | Cuando haya remoto |
+| Escaneo de la imagen (Trivy) | Con CI |
+| Recalibrar `LOGIN_*`, `SIGNUP_*` y `REQUEST_LIMIT_PER_MIN` con tráfico real | Después del primer mes |
+| Réplicas múltiples de Auth (el freno grueso por IP es en memoria) | Si hace falta escalar |
+| Backups y restauración (AUT-31); HMAC, retención y limpieza (AUT-32) | Issues propios |

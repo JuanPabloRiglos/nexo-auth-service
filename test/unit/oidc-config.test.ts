@@ -42,14 +42,14 @@ describe('config OIDC (T9, T10)', () => {
   });
 
   it('AUT-6-T9: una clave de cookie corta se rechaza sin citar el valor', () => {
-    const errors = failed({ ...VALID, OIDC_COOKIE_KEYS: 'corta-S3CRET-MARK' });
+    const errors = failed({ ...VALID, OIDC_COOKIE_KEYS: 'corta-S3CRET-MARK' }); // gitleaks:allow
     expect(errors.map((e) => e.path)).toEqual(['/OIDC_COOKIE_KEYS']);
     expect(JSON.stringify(errors)).not.toContain('S3CRET-MARK');
   });
 
   it('AUT-6-T10: issuer http solo a loopback y fuera de producción; path /oidc sin query ni fragment', () => {
     expect(pathsOf({ ...VALID, OIDC_ISSUER: 'http://auth.example.com/oidc' })).toEqual(['/OIDC_ISSUER']);
-    expect(pathsOf({ ...VALID, NODE_ENV: 'production', OIDC_ISSUER: 'http://127.0.0.1:3100/oidc' })).toEqual([
+    expect(pathsOf({ ...VALID, NODE_ENV: 'production', MAIL_DELIVERY: 'sandbox', OIDC_ISSUER: 'http://127.0.0.1:3100/oidc' })).toEqual([
       '/OIDC_ISSUER',
     ]);
     expect(pathsOf({ ...VALID, OIDC_ISSUER: 'https://auth.localhost/otro' })).toEqual(['/OIDC_ISSUER']);

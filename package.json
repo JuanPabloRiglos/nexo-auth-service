@@ -30,6 +30,13 @@
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
     "db:migrate": "node --env-file=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js up --migrations-dir migrations --migration-file-language sql",
+    "db:migrate:deploy": "node node_modules/node-pg-migrate/bin/node-pg-migrate.js up --migrations-dir migrations --migration-file-language sql --database-url-var MIGRATIONS_DATABASE_URL",
+    "verify": "node ops/verify.ts",
+    "staging:env": "node ops/staging/generate-env.ts",
+    "staging:up": "node ops/staging/cli.ts up",
+    "staging:down": "node ops/staging/cli.ts down",
+    "staging:seed": "node ops/staging/cli.ts seed",
+    "staging:smoke": "node ops/staging/cli.ts smoke",
     "db:migrate:down": "node --env-file=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js down --migrations-dir migrations --migration-file-language sql",
     "db:migrate:create": "node --env-file=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js create --migrations-dir migrations --migration-file-language sql"
   },

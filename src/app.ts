@@ -1,3 +1,5 @@
+import { readdirSync } from 'node:fs';
+
 import Fastify from 'fastify';
 import middie from '@fastify/middie';
 
@@ -5,6 +7,7 @@ import { registerAccountRoutes } from './account/routes.ts';
 import { createAuthenticator } from './identity/authenticate.ts';
 import { createHashLimiter } from './identity/hash-limiter.ts';
 import { createPiiHasher } from './identity/pii-hash.ts';
+import { createGuardedMailer } from './mail/guarded-mailer.ts';
 import type { Mailer } from './mail/mailer.ts';
 import { createSmtpMailer } from './mail/smtp-mailer.ts';
 import { createCleanupScheduler } from './ops/cleanup-scheduler.ts';
@@ -29,6 +32,15 @@ import { createPool, describeDbError, type Db } from './shared/db.ts';
 import { generateRequestId } from './shared/request-id.ts';
 
 const BODY_LIMIT_BYTES = 32768;
+
+// AUT-30 D4: las migraciones que trae este código (nombres de `migrations/*.sql` sin extensión, como las guarda
+// node-pg-migrate). `/readyz` da 503 hasta que todas estén aplicadas; el servicio nunca migra.
+const MIGRATIONS_DIR = new URL('../migrations/', import.meta.url);
+export const listMigrationNames = (): string[] =>
+  readdirSync(MIGRATIONS_DIR)
+    .filter((file) => file.endsWith('.sql'))
+    .map((file) => file.slice(0, -'.sql'.length))
+    .sort();
 
 export type AppDeps = {
   logStream?: LogStream;
@@ -149,9 +161,20 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
 
   const lifecycle = createLifecycle();
   app.decorate('lifecycle', lifecycle);
-  const mailer = deps.mailer ?? createSmtpMailer({ url: config.mail.smtpUrl, from: config.mail.from });
+  // AUT-30 D6: el guard envuelve a cualquier Mailer (el de SMTP o el inyectado): en `sandbox` no sale mail a personas reales.
+  const mailer = createGuardedMailer(
+    deps.mailer ??
+      createSmtpMailer({
+        url: config.mail.smtpUrl,
+        from: config.mail.from,
+        delivery: config.mail.delivery,
+        timeoutMs: config.mail.timeoutMs,
+      }),
+    { delivery: config.mail.delivery, allowed: config.mail.allowedRecipients },
+    app.log,
+  );
   app.decorate('mailer', mailer);
-  registerHealthRoutes(app, lifecycle, db);
+  registerHealthRoutes(app, lifecycle, db, listMigrationNames());
 
   const oidc = createOidc({
     config,
