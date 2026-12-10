@@ -59,12 +59,13 @@ describe('config OIDC (T9, T10)', () => {
     expect(loadConfig({ ...VALID, OIDC_ISSUER: 'http://127.0.0.1:3100/oidc' }).ok).toBe(true);
   });
 
-  it('AUT-6-T10: HOST=0.0.0.0 y HOST=192.168.1.10 se rechazan por el modo proxy de Koa', () => {
+  // AUT-13 reemplaza la restricción de HOST a loopback: un HOST expuesto exige TRUSTED_PROXIES e issuer https.
+  it('AUT-6-T10: HOST=0.0.0.0 y HOST=192.168.1.10 sin TRUSTED_PROXIES se rechazan por el modo proxy de Koa', () => {
     for (const host of ['0.0.0.0', '192.168.1.10']) {
-      const errors = failed({ ...VALID, HOST: host });
+      const errors = failed({ ...VALID, HOST: host, OIDC_ISSUER: 'https://auth.localhost/oidc' });
       expect(errors).toHaveLength(1);
-      expect(errors[0]?.path).toBe('/HOST');
-      expect(errors[0]?.reason).toContain('proxy');
+      expect(errors[0]?.path).toBe('/TRUSTED_PROXIES');
+      expect(errors[0]?.reason).toContain('required');
       expect(JSON.stringify(errors)).not.toContain(host);
     }
     for (const host of ['127.0.0.1', '::1', 'localhost']) {

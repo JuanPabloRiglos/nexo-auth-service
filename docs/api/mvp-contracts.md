@@ -270,6 +270,18 @@ Propuesta de demo: `identity.example.test` es el origen público compartido de P
 
 Mutaciones desde browser usan CSRF y validación Origin según perfil. Logout local pertenece a la aplicación/BFF y termina solo su cookie/sesión. Logout central revoca sesión/grants/refresh en Auth e impide canje/refresh; no puede borrar cookies host-only de otros BFFs. Ninguno retira criptográficamente access token ya emitido, que vence por `exp`.
 
+### Modo expuesto (AUT-13, AUTH-013)
+
+Los consumidores (BFF y apps) usan siempre la URL pública del issuer, también para el canje del code y el refresh; nunca llaman al contenedor de Auth. En
+modo `proxied` (`HOST` no loopback o `NODE_ENV=production`) y fuera de `/livez` y `/readyz`, toda ruta (también `/oidc/*`) puede responder, con envelope
+y `Cache-Control: no-store`, sin incluir nunca el valor de un encabezado recibido:
+
+| Status | `error.type` / `code` | Cuándo |
+|---|---|---|
+| 403 | `authorization_error` / `UNTRUSTED_PEER` | el peer del socket no está en `TRUSTED_PROXIES` |
+| 400 | `validation_error` / `INSECURE_TRANSPORT` | `X-Forwarded-Proto` ausente o distinto de exactamente `https` |
+| 421 | `validation_error` / `MISDIRECTED_REQUEST` | el host efectivo (`X-Forwarded-Host`, o `Host` si no viene) no es el host del issuer, o trae varios valores, o el request-target no está en forma de origen (`GET http://otro/...`) |
+
 ## Errores y estados por operación
 
 | Resultado | Status |

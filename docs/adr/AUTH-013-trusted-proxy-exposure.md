@@ -64,11 +64,13 @@ que no sea una IP o un CIDR (nombres de host incluidos: un DNS no es una identid
 - **En `proxied`**, salvo `/livez` y `/readyz` (los consulta el orquestador desde adentro):
   - peer no confiable → `403 UNTRUSTED_PEER`;
   - `X-Forwarded-Proto` distinto de exactamente `https` → `400 INSECURE_TRANSPORT`;
-  - host efectivo (`X-Forwarded-Host` si viene, si no `Host`) distinto del `host` del issuer (con puerto), o con más de un
-    valor → `421 MISDIRECTED_REQUEST`.
+  - host efectivo (`X-Forwarded-Host` si viene, si no `Host`) distinto del `host` del issuer (con puerto), con más de un
+    valor, o un request-target que no está en forma de origen (no empieza con `/`, por ejemplo `GET http://otro/...`) →
+    `421 MISDIRECTED_REQUEST`.
 
 Todas con el envelope de `mvp-contracts.md` y `cache-control: no-store`. Con esto, en `proxied` toda respuesta de `/oidc/*`
-nace con `ctx.secure = true` (cookies `Secure`) y `ctx.href` con el host del issuer.
+nace con `ctx.secure = true` (cookies `Secure`) y `ctx.href` con el host del issuer, porque además se exige un request-target
+en forma de origen (Koa arma `ctx.href` desde `originalUrl`, y uno absoluto pisaría el host validado).
 
 ### d5 · IP real para frenos y auditoría
 

@@ -8,8 +8,9 @@ repo son la verdad técnica.
 
 - Esqueleto de AUT-1: arranca, tiene `/livez` y `/readyz`, config validada, migraciones
   listas y tests contra PostgreSQL real. Desde AUT-6 hay provider OIDC en `/oidc` y login por el Portal (`src/oidc/`, único
-  módulo que importa `oidc-provider`). Config nueva obligatoria: `OIDC_ISSUER`, `OIDC_JWKS`, `OIDC_COOKIE_KEYS` (`pnpm keys:dev`). `HOST` solo loopback hasta AUT-13.
-  Desde AUT-8 el login frena por email e IP (GCRA en la tabla `login_throttle`; 5 por email y 30 por IP cada 15 min, `LOGIN_*`), acota los hashes
+  módulo que importa `oidc-provider`). Config nueva obligatoria: `OIDC_ISSUER`, `OIDC_JWKS`, `OIDC_COOKIE_KEYS` (`pnpm keys:dev`).
+- Desde AUT-13 (AUTH-013) Auth se puede exponer detrás de un edge: `HOST` acepta cualquier IP literal o `localhost`, `TRUSTED_PROXIES` (IPs/CIDR, default `127.0.0.1,::1`, obligatoria si `HOST` no es loopback; sin `/0`, ni prefijos < /16 o < /48) es la única regla de "proxy confiable" (`src/security/trusted-proxies.ts`) y alimenta a `trustProxy` de Fastify y al guard (`src/security/proxy-guard.ts`, primer `onRequest`). `AuthConfig.exposure` es `proxied` si `HOST` no es loopback o `NODE_ENV=production` (exige issuer `https`): ahí un peer fuera de la lista da `403 UNTRUSTED_PEER`, `X-Forwarded-Proto` distinto de `https` da `400 INSECURE_TRANSPORT` y un host efectivo (`X-Forwarded-Host` o `Host`) distinto del issuer da `421 MISDIRECTED_REQUEST` (salvo `/livez` y `/readyz`). Siempre, un peer no confiable pierde sus encabezados `Forwarded`/`X-Forwarded-*`/`X-Real-IP`. Las cookies salen `Secure` porque Koa ve `X-Forwarded-Proto: https` de un peer confiable.
+- Desde AUT-8 el login frena por email e IP (GCRA en la tabla `login_throttle`; 5 por email y 30 por IP cada 15 min, `LOGIN_*`), acota los hashes
   Argon2 (`HASH_CONCURRENCY` 3 + cola `HASH_QUEUE` 16), tiene un freno grueso por IP en `onRequest` (`REQUEST_LIMIT_PER_MIN`, 300) y audita cada
   intento en `audit_events` (append-only). Todo fallo del login es el mismo 401; los frenos, el mismo 429 `RATE_LIMITED` con `Retry-After`.
 - Hay tablas de identidad y organización (AUT-5: usuarios, tenants, memberships, applications,
@@ -76,5 +77,5 @@ repo son la verdad técnica.
 - Logs: nunca headers, bodies ni query strings. La redacción de `logger.ts` es defensa en
   profundidad. No loguear errores de `pg` ni clientes enteros: usar `describeDbError`.
 - El request ID lo genera siempre el servicio (`req_` + 32 hex).
-- ADRs en `docs/adr/`, serie `AUTH-NNN` (hoy `AUTH-001` a `AUTH-011`). Antes de escribir uno,
+- ADRs en `docs/adr/`, serie `AUTH-NNN` (hoy `AUTH-001` a `AUTH-013`). Antes de escribir uno,
   verificar que el número esté libre en `main` y en las demás ramas.

@@ -53,6 +53,22 @@ La configuración se carga en un módulo único, se valida al inicio y se tipa c
 
 Límites iniciales propuestos y configurables por entorno: JSON body máximo 32 KiB, request total 10 s, query DB statement timeout 2 s, pool DB limitado, login IP 30 intentos/15 min y email normalizado 5 intentos/15 min, recovery 3/IP/h y 1/email/h, creación/reenvío de invitaciones 20/actor/min y máximo 20 aplicaciones por invitación. Context y aceptación de invitación comparten limitador 30 solicitudes/IP/15 min y 5/token hash/15 min, con almacén de claves acotado y rechazo al saturarse; ninguna ruta permite eludir la cota de la otra. Hash concurrency 3 por proceso (AUT-8: `@node-rs/argon2` usa el threadpool de libuv, 4 hilos compartidos con `fs` y `dns`; configurable con `HASH_CONCURRENCY`) con cola acotada 16 y rechazo 429 cuando llena; el login se frena con GCRA (generic cell rate algorithm) sobre PostgreSQL, una fila por clave en `login_throttle`, decisión y escritura en un solo statement (sirve con varios procesos), sin reset del contador al login correcto, más un freno grueso por IP de 300 requests/min en memoria en `onRequest`; listados admin limit 100. Se calibran con benchmark y amenaza antes de exposición pública. En desarrollo, SMTP sandbox; sin envío real.
 
+## Modo expuesto y proxy confiable (AUT-13, AUTH-013)
+
+Topología: `Internet -> edge (TLS) -> Auth (/oidc/*, /v1/*) y Portal (el resto)`, un solo origen público; el edge es la única puerta y los
+consumidores (BFF de Brújula y apps) usan siempre la URL pública del issuer, también para canjear y refrescar. Auth corre en dos modos
+(`AuthConfig.exposure`): `loopback` (desarrollo y tests) y `proxied` (`HOST` no loopback o `NODE_ENV=production`, con issuer `https`).
+`TRUSTED_PROXIES` (IPs o CIDR; obligatoria si `HOST` no es loopback) es la única regla de proxy confiable: alimenta a `trustProxy` de
+Fastify y al guard de proxy, primer `onRequest`, antes de middie y de Koa. El guard siempre borra `Forwarded`, `X-Forwarded-For/Proto/Host/Port/Prefix`
+y `X-Real-IP` de un peer no confiable; en `proxied` y fuera de `/livez` y `/readyz` responde 403 `UNTRUSTED_PEER`, 400 `INSECURE_TRANSPORT`
+(`X-Forwarded-Proto` distinto de exactamente `https`) o 421 `MISDIRECTED_REQUEST` (host efectivo distinto del host del issuer o con varios valores),
+en ese orden. La IP de frenos y auditoría es `request.ip`: la dirección más a la derecha de `X-Forwarded-For` que no es un proxy confiable.
+
+Contrato para cualquier edge de producción: TLS con certificado público; `X-Forwarded-For/Proto/Host` pisados (con su peer, no reenviando los del cliente);
+el resto de los encabezados de proxy descartados; `Host` preservado; body máximo de 32 KiB con 413 por `Content-Length` antes del upstream; HSTS;
+cabeceras de seguridad del Portal solo si faltan; `/livez` y `/readyz` no publicados. Si un día hay una capa delante (CDN), entra a `TRUSTED_PROXIES`
+y el edge debe preservar la cadena: es un ADR nuevo.
+
 ## Origen browser y ownership de sesión
 
 Propuesta demo same-origin: `identity.example.test` sirve Portal Astro SSR y enruta por reverse proxy `/oidc/*` + `/v1/*` a Auth. Auth emite/valida cookie central host-only, sin `Domain`; Portal no administra cookies/tokens. Apps demo corren en otros dominios y cada BFF conserva tokens server-side, cookie propia host-only y logout local propio. Auth no intenta borrar cookies de BFFs. Auth provider valida OIDC client/redirect/PKCE; cada BFF genera/valida `state` y `nonce`, procesa callback y guarda tokens server-side. `POST /v1/portal/sessions` exige interactionId opaco, corto, de un uso/replay-safe ligado a request OIDC validado; no es emisión OAuth alternativa. Sin interaction válida, no crea sesión ni continuation.

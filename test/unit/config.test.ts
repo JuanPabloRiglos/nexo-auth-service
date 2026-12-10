@@ -142,6 +142,8 @@ describe('loadConfig', () => {
     expect(result.config).toEqual({
       nodeEnv: 'test',
       host: '127.0.0.1',
+      exposure: 'loopback',
+      trustedProxies: expect.any(Function),
       port: 3100,
       logLevel: 'info',
       databaseUrl: VALID.DATABASE_URL,
@@ -251,5 +253,64 @@ describe('loadConfig: mail y SIGNUP_CODE_KEY (AUT-14)', () => {
       expect(errors.map((e) => e.path)).toContain('/SIGNUP_CODE_KEY');
       expect(JSON.stringify(errors)).not.toContain(bad);
     }
+  });
+});
+
+describe('AUT-13 exposición y proxies confiables', () => {
+  const exposed = { HOST: '0.0.0.0', TRUSTED_PROXIES: '172.29.10.10', OIDC_ISSUER: 'https://auth.localhost:8443/oidc' };
+  const pathsOf = (env: Record<string, string | undefined>) => failed(env).map((e) => e.path);
+
+  it('AUT-13-AC1: HOST no loopback sin TRUSTED_PROXIES falla en /TRUSTED_PROXIES (también HOST=::)', () => {
+    for (const host of ['0.0.0.0', '::', '192.168.1.10']) {
+      const errors = failed({ ...VALID, HOST: host, OIDC_ISSUER: exposed.OIDC_ISSUER });
+      expect(errors.map((e) => e.path)).toEqual(['/TRUSTED_PROXIES']);
+      expect(JSON.stringify(errors)).not.toContain(host);
+    }
+  });
+
+  it('AUT-13-AC1: modo expuesto con issuer http falla en /OIDC_ISSUER', () => {
+    expect(pathsOf({ ...VALID, HOST: '0.0.0.0', TRUSTED_PROXIES: '172.29.10.10' })).toEqual(['/OIDC_ISSUER']);
+  });
+
+  it('AUT-13-AC1: TRUSTED_PROXIES inválida falla en /TRUSTED_PROXIES sin citar el valor', () => {
+    for (const bad of ['0.0.0.0/0', '::/0', '10.0.0.0/8', 'caddy', '']) {
+      const errors = failed({ ...VALID, ...exposed, TRUSTED_PROXIES: bad });
+      expect(errors.map((e) => e.path)).toEqual(['/TRUSTED_PROXIES']);
+      if (bad !== '') expect(JSON.stringify(errors)).not.toContain(bad);
+    }
+  });
+
+  it('AUT-13-AC1: HOST con un nombre de host falla en /HOST sin citarlo', () => {
+    const errors = failed({ ...VALID, HOST: 'auth.example.com', TRUSTED_PROXIES: '172.29.10.10' });
+    expect(errors.map((e) => e.path)).toContain('/HOST');
+    expect(JSON.stringify(errors)).not.toContain('auth.example.com');
+  });
+
+  it('AUT-13-AC1: expuesta y válida -> proxied con la regla parseada', () => {
+    const result = loadConfig({ ...VALID, ...exposed });
+    expect(result).toMatchObject({ ok: true, config: { exposure: 'proxied', host: '0.0.0.0' } });
+    if (!result.ok) return;
+    expect(result.config.trustedProxies('172.29.10.10')).toBe(true);
+    expect(result.config.trustedProxies('::ffff:172.29.10.10')).toBe(true);
+    expect(result.config.trustedProxies(undefined)).toBe(false);
+    expect(result.config.trustedProxies('127.0.0.1')).toBe(false);
+  });
+
+  it('AUT-13-AC1: exposure se calcula también con NODE_ENV=production y HOST loopback', () => {
+    const prod = loadConfig({
+      ...VALID, NODE_ENV: 'production', OIDC_ISSUER: exposed.OIDC_ISSUER,
+      DATABASE_URL: 'postgres://u:otra-clave@127.0.0.1:5437/db',
+    });
+    expect(prod).toMatchObject({ ok: true, config: { exposure: 'proxied' } });
+  });
+
+  it('AUT-13-AC1: la config de siempre es loopback y confía solo en loopback', () => {
+    const result = loadConfig({ ...VALID });
+    expect(result).toMatchObject({ ok: true, config: { exposure: 'loopback' } });
+    if (!result.ok) return;
+    expect(result.config.trustedProxies('127.0.0.1')).toBe(true);
+    expect(result.config.trustedProxies('::1')).toBe(true);
+    expect(result.config.trustedProxies('192.0.2.1')).toBe(false);
+    for (const host of ['127.0.0.1', '::1', 'localhost']) expect(loadConfig({ ...VALID, HOST: host }).ok).toBe(true);
   });
 });

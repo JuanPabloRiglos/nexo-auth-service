@@ -134,7 +134,19 @@ Respuestas nuevas, solo en modo `proxied` y fuera de `/livez` y `/readyz` (envel
 ## 📈 Progreso
 
 - 2026-12-10: issue armado por el orquestador (Opus) con AUTH-013; vuelta 1 del crítico aplicada.
+- 2026-12-10 (implementador): hechos D1 a D6. Tests primero en rojo (unit, integration y db) y después `src/security/trusted-proxies.ts`,
+  `src/security/proxy-guard.ts`, `loadConfig` (`HOST`, `TRUSTED_PROXIES`, `exposure`, issuer https expuesto) y `buildApp` (guard como primer
+  `onRequest`, `trustProxy` como función). Docs (CLAUDE.md, `.env.example`, `architecture-mvp.md`, `mvp-contracts.md`, README del proxy local) y
+  CHANGELOG al día. AC1 a AC6 con test y mutaciones probadas; AC7 con la suite completa (ver el reporte de la entrega). Sin commits: queda en el árbol para revisión.
+- 2026-12-10 (implementador): hallazgo BAJO del revisor cerrado: un request-target en forma absoluta (`GET http://evil.example/...`) esquivaba la validación de host
+  porque Koa arma `ctx.href` desde `originalUrl`. El guard responde 421 `MISDIRECTED_REQUEST` si `request.raw.url` no empieza con `/` (modo `proxied`, fuera de
+  `/livez` y `/readyz`); test AUT-13-AC4 con socket crudo y mutación probada. AUTH-013 d4 ajustada.
 
 ## Desvíos respecto del issue
 
-- (los completa el implementador)
+- **Tests previos tocados (AC7 "sin cambiar expectativas" no era posible en tres puntos):** (1) `test/unit/oidc-config.test.ts` AUT-6-T10 y
+  `test/integration/client-ip.test.ts` AUT-8-AC8 afirmaban que `HOST=0.0.0.0` se rechaza en `/HOST`; AUTH-013 reemplaza esa restricción, así que ahora
+  afirman el rechazo en `/TRUSTED_PROXIES` (sin la lista) y la intención de fondo (un HOST expuesto no pasa a secas) queda. (2) `test/unit/config.test.ts`
+  AUT-1-AC2 compara la config entera con `toEqual`: sumé `exposure` y `trustedProxies: expect.any(Function)`.
+- `AuthConfig.trustedProxies` es la función `isTrusted(addr)` (D1 pedía "la regla parseada"); `parseTrustedProxies` devuelve `{ matcher }`.
+- Una entrada de `TRUSTED_PROXIES` escrita como `::ffff:a.b.c.d` (sin prefijo) se normaliza a `a.b.c.d`, igual que la dirección consultada.
