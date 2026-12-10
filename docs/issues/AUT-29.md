@@ -185,7 +185,15 @@ parcial; no mira `expires_at` porque un índice no puede usar `now()`); **válid
 
 - 2026-12-09: placeholder del orquestador (Opus) al planificar la Consola.
 - 2026-12-10: issue completo armado por el orquestador (Opus) para la tanda de producción; vueltas 1 y 2 del crítico aplicadas.
+- 2026-12-10: implementado (back-bd). Hecho: migración `1796320143293_password-recovery.sql` (D1) y los 10 conteos de `migrate('down', N)` subidos en 1, cada uno con su comentario (`application-home-url` 7→8, `console-apps-schema` 2→3, `first-party-schema` sin conteo→2, `oidc-payloads-account` :27 y :50 3→4, `oidc-schema` 13→14, `open-access-audit` 4→5, `post-logout-uris` 6→7, `session-lifecycle-audit` 5→6, `signup-schema` 9→10); D8 `src/identity/revoke-user.ts` (la suspensión la usa, AUT-18 en verde); `src/recovery/` (D2 a D7, D10); config `RECOVERY_*` (D9); docs (D11). Tests: `recovery-schema`, `recovery-request` (AC2, AC3, AC5, AC9, AC10, AC11, D4 onClose), `recovery-timing` (AC4), `recovery-complete` (AC6, AC7, AC8, D6), `recovery-mail-templates` (unit) y config (D9). Suite: ver el resumen de la entrega.
+- Mutaciones (cada una hizo fallar su test, restauradas): AC1 lista vieja de auditoría sin `app.person.reactivated`; AC2 no invalidar el anterior / invalidar solo los no vencidos; AC3 ignorar el freno de email; AC4 esperar el `send`; AC5 no consumir el freno de IP; AC6 sin `revokeAccount`, sin `security_version`, sin superseder desafíos, `coalesce(verified_at, now)`; AC7 lock del token antes que el del user y sin revalidar tras el lock; AC8 consumir el token antes de la política; AC9 origen distinto del issuer; AC10 loguear el link; AC11 no borrar la fila `recovery_email`; D4 sin `drain` en `onClose`.
 
 ## Desvíos respecto del issue
 
-- (los completa el implementador)
+- Las tres rutas usan `strictValidatorCompiler` (de la consola, AUT-24) para que "body estricto" sea un 400 ante campo extra o tipo incorrecto; el ajv por defecto de Fastify descarta los extras en silencio.
+- El piso de 300 ms es un bucle (no un solo `sleep`) porque un timer puede despertar antes. AC4 depende de que el trabajo de la cuenta que existe dure menos que el piso: con la base compartida muy cargada (otros agentes corriendo tests, ~25 a 100 ms por consulta) la mediana de la cuenta existente subió a ~665 ms y el test falló; con carga normal pasa. Re-correrlo solo.
+- `StackOptions.mailer` (nuevo, opcional) en `test/db/oidc-harness.ts` para inyectar el mailer con compuerta.
+- `passwordCodes` (nueva, en `src/signup/policy.ts`) comparte la política de contraseña entre el registro y la recuperación; `profileDetails` sigue dando lo mismo.
+- Sin credencial `password` activa al completar (deshabilitada tras el pedido) se responde 400 `RECOVERY_TOKEN_INVALID` y se audita `failed`/`invalidated`.
+- El mail de confirmación va al email primario de la persona.
+

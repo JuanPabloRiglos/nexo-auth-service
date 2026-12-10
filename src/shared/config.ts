@@ -38,6 +38,14 @@ export type AuthConfig = Readonly<{
     verifyEmailLimit: number;
     windowS: number;
   }>;
+  // AUT-29 D9: frenos de la recuperación de contraseña.
+  recovery: Readonly<{
+    ipLimit: number;
+    emailLimit: number;
+    windowS: number;
+    verifyIpLimit: number;
+    verifyWindowS: number;
+  }>;
   // AUT-24 D7: frenos de la consola (por persona): escrituras en general y altas de apps.
   account: Readonly<{
     writeLimit: number;
@@ -91,6 +99,11 @@ const EnvSchema = Type.Object({
   ACCOUNT_WRITE_WINDOW_S: Type.Optional(Type.String({ pattern: INT, default: '900' })),
   APP_CREATE_LIMIT: Type.Optional(Type.String({ pattern: INT, default: '10' })),
   APP_CREATE_WINDOW_S: Type.Optional(Type.String({ pattern: INT, default: '86400' })),
+  RECOVERY_IP_LIMIT: Type.Optional(Type.String({ pattern: INT, default: '3' })),
+  RECOVERY_EMAIL_LIMIT: Type.Optional(Type.String({ pattern: INT, default: '1' })),
+  RECOVERY_WINDOW_S: Type.Optional(Type.String({ pattern: INT, default: '3600' })),
+  RECOVERY_VERIFY_IP_LIMIT: Type.Optional(Type.String({ pattern: INT, default: '30' })),
+  RECOVERY_VERIFY_WINDOW_S: Type.Optional(Type.String({ pattern: INT, default: '900' })),
 });
 
 // allErrors: es input del operador, conviene reportar todo de una. strict: un schema mal
@@ -274,6 +287,15 @@ export const loadConfig = (env: Env): LoadConfigResult => {
     appCreateLimit: positive('APP_CREATE_LIMIT'),
     appCreateWindowS: positive('APP_CREATE_WINDOW_S'),
   });
+  const recovery = Object.freeze({
+    ipLimit: positive('RECOVERY_IP_LIMIT'),
+    emailLimit: positive('RECOVERY_EMAIL_LIMIT'),
+    windowS: positive('RECOVERY_WINDOW_S'),
+    verifyIpLimit: positive('RECOVERY_VERIFY_IP_LIMIT'),
+    verifyWindowS: positive('RECOVERY_VERIFY_WINDOW_S'),
+  });
+  if (recovery.windowS > 86_400) errors.push({ path: '/RECOVERY_WINDOW_S', reason: 'must be at most 86400' });
+  if (recovery.verifyWindowS > 900) errors.push({ path: '/RECOVERY_VERIFY_WINDOW_S', reason: 'must be at most 900' });
 
   const host = input.HOST;
   if (host !== undefined && host !== '' && !BIND_HOSTS.has(host)) {
@@ -336,6 +358,7 @@ export const loadConfig = (env: Env): LoadConfigResult => {
       signupCodeKey: input.SIGNUP_CODE_KEY as string,
       signup,
       account,
+      recovery,
     }),
   };
 };

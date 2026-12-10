@@ -25,7 +25,13 @@ export type AuditAction =
   | 'app.unsuspended'
   | 'app.owner_assigned'
   | 'app.person.blocked'
-  | 'app.person.reactivated';
+  | 'app.person.reactivated'
+  // AUT-29 D1: recuperación de contraseña; `ops.restore.revoked` y `auth.credential.locked` los usa AUT-31.
+  | 'auth.recovery.requested'
+  | 'auth.recovery.completed'
+  | 'auth.recovery.failed'
+  | 'ops.restore.revoked'
+  | 'auth.credential.locked';
 
 export type AuditEvent = {
   action: AuditAction;
@@ -52,7 +58,12 @@ export type AuditEvent = {
       | 'exhausted'
       | 'rp_logout'
       | 'switch_account'
-      | 'account_logout';
+      | 'account_logout'
+      // AUT-29 D5: motivos de la recuperación (`unknown_email`, `suspended`, `no_credential` y `expired` ya existen).
+      | 'sent'
+      | 'throttled'
+      | 'consumed'
+      | 'invalidated';
     access?: 'granted' | 'denied';
     addedAccess?: boolean;
     accountExists?: boolean;

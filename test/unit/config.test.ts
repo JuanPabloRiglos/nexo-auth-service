@@ -40,6 +40,22 @@ it('AUT-15-AC1: valida defaults y configuración de los frenos de registro', () 
   );
 });
 
+it('AUT-29-D9: frenos de la recuperación con defaults 3/1/3600 y 30/900, configurables, > 0 y con tope', () => {
+  expect(loadConfig({ ...BASE_ENV })).toMatchObject({ ok: true, config: { recovery: {
+    ipLimit: 3, emailLimit: 1, windowS: 3600, verifyIpLimit: 30, verifyWindowS: 900,
+  } } });
+  expect(loadConfig({ ...BASE_ENV, RECOVERY_EMAIL_LIMIT: '2', RECOVERY_WINDOW_S: '86400', RECOVERY_VERIFY_WINDOW_S: '60' }))
+    .toMatchObject({ ok: true, config: { recovery: { emailLimit: 2, windowS: 86400, verifyWindowS: 60 } } });
+  for (const name of ['RECOVERY_IP_LIMIT', 'RECOVERY_EMAIL_LIMIT', 'RECOVERY_WINDOW_S', 'RECOVERY_VERIFY_IP_LIMIT',
+    'RECOVERY_VERIFY_WINDOW_S']) {
+    expect(failed({ ...BASE_ENV, [name]: '0' })).toContainEqual(expect.objectContaining({ path: `/${name}` }));
+  }
+  expect(failed({ ...BASE_ENV, RECOVERY_WINDOW_S: '86401' })).toContainEqual(expect.objectContaining({ path: '/RECOVERY_WINDOW_S' }));
+  expect(failed({ ...BASE_ENV, RECOVERY_VERIFY_WINDOW_S: '901' })).toContainEqual(
+    expect.objectContaining({ path: '/RECOVERY_VERIFY_WINDOW_S' }),
+  );
+});
+
 it('AUT-17-AC4: OIDC_LOGOUT_UI ausente -> library (default)', () => {
   expect(loadConfig({ ...BASE_ENV })).toMatchObject({ ok: true, config: { oidc: { logoutUi: 'library' } } });
 });
@@ -156,7 +172,9 @@ describe('loadConfig', () => {
       signupCodeKey: VALID.SIGNUP_CODE_KEY,
       signup: { ipLimit: 20, emailLimit: 3, verifyIpLimit: 30, verifyEmailLimit: 10, windowS: 900 },
       account: { writeLimit: 60, writeWindowS: 900, appCreateLimit: 10, appCreateWindowS: 86400 },
+      recovery: { ipLimit: 3, emailLimit: 1, windowS: 3600, verifyIpLimit: 30, verifyWindowS: 900 },
     });
+    expect(Object.isFrozen(result.config.recovery)).toBe(true);
     expect(Object.isFrozen(result.config)).toBe(true);
     expect(Object.isFrozen(result.config.signup)).toBe(true);
     expect(Object.isFrozen(result.config.account)).toBe(true);

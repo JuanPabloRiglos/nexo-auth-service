@@ -18,6 +18,8 @@ import {
 import { createLifecycle, registerHealthRoutes, type Lifecycle } from './observability/health.ts';
 import { registerPortalRoutes, sendError, sendRateLimited } from './portal/routes.ts';
 import type { AuthConfig } from './shared/config.ts';
+import { registerRecoveryRoutes } from './recovery/routes.ts';
+import { createRecoveryService } from './recovery/service.ts';
 import { registerSignupRoutes } from './signup/routes.ts';
 import { createSignupService } from './signup/service.ts';
 import { createPool, describeDbError, type Db } from './shared/db.ts';
@@ -139,6 +141,14 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
     ...(deps.oidc?.clientSecretPlaceholder ? { clientSecretPlaceholder: deps.oidc.clientSecretPlaceholder } : {}),
   });
   const hashLimiter = createHashLimiter(config.hash);
+  const recoveryService = createRecoveryService({
+    db, mailer, hashLimiter, recovery: config.recovery, log: app.log, clock: () => new Date(),
+    issuerOrigin: new URL(config.oidc.issuer).origin,
+  });
+  // D4: `app.close()` espera los envíos de mail en curso; registrado después del hook de la base, corre antes (LIFO).
+  app.addHook('onClose', async () => {
+    await recoveryService.drain();
+  });
   registerPortalRoutes(app, {
     db,
     oidc,
@@ -154,6 +164,8 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
     db, oidc, config,
     service: createSignupService({ db, mailer, hashLimiter, codeKey: config.signupCodeKey, clock: () => new Date() }),
   });
+
+  registerRecoveryRoutes(app, { db, config, service: recoveryService });
 
   // `app.use` existe cuando middie terminó de cargar (registro diferido de Fastify).
   void app.register(middie).after(() => {
