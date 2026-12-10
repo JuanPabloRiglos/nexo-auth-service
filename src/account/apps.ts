@@ -142,12 +142,12 @@ export const createOwnedApp = async (
 export type ManageFailure = { ok: false; reason: 'NOT_FOUND' | 'APP_SUSPENDED' };
 export type ManageInvalid = { ok: false; reason: 'INVALID'; details: { field: string; code: string }[] };
 
-type LockedApp = {
+export type LockedApp = {
   id: string; tenantId: string; name: string; status: OwnedAppDetail['status']; homeUrl: string | null; selfSignup: boolean;
   oauthClientId: string; clientId: string;
 };
 
-const withOwnedApp = <T>(
+export const withOwnedApp = <T>(
   db: Db, userId: string, clientId: string, run: (client: pg.PoolClient, app: LockedApp) => Promise<T>,
 ): Promise<T | ManageFailure> =>
   transaction(db, async (client): Promise<T | ManageFailure> => {

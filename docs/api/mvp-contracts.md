@@ -219,7 +219,7 @@ Reglas: nombre `trim`, 1 a 60 code points, sin controles ni saltos. URLs sin `#`
 
 ### Administrar una app (AUT-25)
 
-Todas operan sobre una app **propia** (`owner_user_id` = la persona) y llevan `Cache-Control: no-store`. Las mutaciones piden Origin del issuer y gastan el freno `account_write` (no el de alta). Validan con el compilador estricto: un tipo incorrecto (`"true"` donde va un booleano), un campo extra o un body vacío es `400 VALIDATION_FAILED` sin `details`.
+Todas operan sobre una app **propia** (`owner_user_id` = la persona) y llevan `Cache-Control: no-store`. Las mutaciones piden Origin del issuer y gastan el freno `account_write` (no el de alta). Validan con el compilador estricto: un tipo incorrecto (`"true"` donde va un booleano), un campo extra o un body vacío es `400 VALIDATION_FAILED` sin `details`. El `400` de schema es `VALIDATION_FAILED`; un JSON roto es `BAD_REQUEST`. `secret`, `pause`, `resume` y el DELETE **sin body** dan `400`: los tres primeros llevan `{}` y el DELETE lleva `{ "confirmName": "…" }`.
 
 | Ruta | Body | Respuesta |
 |------|------|-----------|
@@ -229,6 +229,28 @@ Todas operan sobre una app **propia** (`owner_user_id` = la persona) y llevan `C
 | `DELETE /v1/portal/account/apps/:clientId` | `{ "confirmName": "Brújula" }` (con `trim`, igual al nombre) | `204`. Borra la app, su client, sus accesos y desafíos de registro; el Tenant y sus Memberships solo si quedó sin applications. Las cuentas no se tocan |
 
 **Orden de errores** (el primero que aplica gana): `403 ACCESS_DENIED` (Origin) -> `401`/`403` (sesión de la consola) -> `429 RATE_LIMITED` (`account_write`) -> `400` de schema -> `404 NOT_FOUND` (no existe **o no es tuya**, mismo cuerpo) -> `409 { type: "conflict", code: "APP_SUSPENDED" }` (la suspendió NEXO: ninguna operación del dueño, tampoco el DELETE) -> `400 VALIDATION_FAILED` con `details` (los de AUT-24 y `[{ "field": "confirmName", "code": "MISMATCH" }]`; un PATCH que deja la post-logout vacía en una app sin `homeUrl` da `[{ "field": "homeUrl", "code": "REQUIRED" }]`). Las auditorías (`app.updated` con `fields` = nombres de lo que cambió, `app.secret_rotated`, `app.paused`, `app.resumed`, `app.deleted`) llevan `clientId` y nunca valores de URL ni el secreto.
+
+### Personas de una app (AUT-26)
+
+Solo del dueño de la app (`owner_user_id`): ve únicamente a quienes tienen acceso a SU app, nunca un listado global ni sus otras apps. Todas llevan `Cache-Control: no-store`; `404 NOT_FOUND` (mismo cuerpo) si la app no existe o no es tuya, o si la persona no tiene acceso a esa app. Validan con el compilador estricto: un tipo incorrecto o un parámetro o campo extra es `400 VALIDATION_FAILED`; un JSON roto es `400 BAD_REQUEST`.
+
+**`GET /v1/portal/account/apps/:clientId/people?filter=all|active|blocked&q=<texto>`** (`filter` default `all`, otro valor `400`; `q` de 1 a 100 caracteres, `ILIKE` sobre nombre y email con el `%`, el `_` y la barra invertida literales). Sin Origin ni freno; funciona también con la app suspendida (es lectura).
+
+```jsonc
+{ "data": {
+  "people": [
+    { "userId": "0193…", "name": "Juan" /* o null */, "email": "juan@example.com", "access": "active" /* | "blocked" */, "isOwner": true, "lastLoginAt": "2026-12-09T13:00:00.000Z" /* | null */ }
+  ],
+  "counts": { "total": 4, "active": 3, "blocked": 1 },  // de toda la app, sin filtro ni búsqueda (incluye al dueño)
+  "truncated": false                                      // true si había más de 200 que cumplían filtro y búsqueda
+} }
+```
+
+Orden: el dueño primero; después `lastLoginAt` descendente (sin ingreso al final), nombre y `userId`. Máximo 200 filas. `access` es `blocked` solo si el acceso a ESTA app está suspendido.
+
+**`PATCH /v1/portal/account/apps/:clientId/people/:userId`** con `{ "access": "blocked" }` o `{ "access": "active" }` (obligatorio; `:userId` uuid) -> `200 { "data": { "person": Person } }` (mismo shape que en la lista). Origin del issuer y freno `account_write`. Bloquear marca el acceso `suspended`, borra los Grants, codes y tokens de esa persona en ESA app (`revokeClientArtifacts`) y audita `app.person.blocked` (`clientId`, `targetUserId`); no toca su Membership, su sesión central ni sus otras apps. Reactivar solo vuelve a `active` y audita `app.person.reactivated`: no revive nada, hay que entrar de nuevo. Pedir el estado que ya tiene: `200` sin cambios ni auditoría. El UUID de `:userId` se acepta en mayúsculas o minúsculas; "es el dueño" se resuelve en la base, así que el dueño en mayúsculas también da `409 OWNER_NOT_BLOCKABLE`, y la respuesta y la auditoría llevan el id en minúsculas. Con la app suspendida por NEXO el `409 APP_SUSPENDED` llega antes de mirar a la persona (coherente con AUT-25): una persona sin acceso en esa app suspendida da `409`, no `404`.
+
+**Orden de errores:** `403 ACCESS_DENIED` (Origin) -> `401`/`403` (sesión de la consola) -> `429 RATE_LIMITED` (`account_write`) -> `400` de schema -> `404 NOT_FOUND` -> `409 { type: "conflict", code: "APP_SUSPENDED" }` (la suspendió NEXO) o `409 { type: "conflict", code: "OWNER_NOT_BLOCKABLE" }` (el dueño pide `blocked`).
 
 ## Otra cuenta (AUT-19)
 
