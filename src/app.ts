@@ -4,6 +4,7 @@ import Fastify from 'fastify';
 import middie from '@fastify/middie';
 
 import { registerAccountRoutes } from './account/routes.ts';
+import { configureAuditMirror } from './audit/audit-events.ts';
 import { createAuthenticator } from './identity/authenticate.ts';
 import { createHashLimiter } from './identity/hash-limiter.ts';
 import { createPiiHasher } from './identity/pii-hash.ts';
@@ -159,6 +160,8 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
     return sendError(request, reply, 500, 'internal_error', 'INTERNAL_ERROR', 'Internal error');
   });
 
+  // AUT-31 D6: espejo de la auditoría en el log (registro externo para reconciliar después de un restore).
+  configureAuditMirror(app.log);
   const lifecycle = createLifecycle();
   app.decorate('lifecycle', lifecycle);
   // AUT-30 D6: el guard envuelve a cualquier Mailer (el de SMTP o el inyectado): en `sandbox` no sale mail a personas reales.

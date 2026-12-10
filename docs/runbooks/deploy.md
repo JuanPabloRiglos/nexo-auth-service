@@ -75,4 +75,4 @@ La contraseña del superusuario de Postgres y las del rol dueño (`nexo_auth_own
 | Escaneo de la imagen (Trivy) | Con CI |
 | Recalibrar `LOGIN_*`, `SIGNUP_*` y `REQUEST_LIMIT_PER_MIN` con tráfico real | Después del primer mes |
 | Réplicas múltiples de Auth (el freno grueso por IP es en memoria) | Si hace falta escalar |
-| Backups y restauración (AUT-31); HMAC, retención y limpieza (AUT-32) | Issues propios |
+| Programar el backup en el servidor, copia fuera del host y gestor de secretos (ver `docs/runbooks/backup-restore.md`, AUT-31) | Al subir |
