@@ -49,6 +49,8 @@ export type StackOptions = {
   clientSecretPlaceholder?: string;
   // Variables extra de la config (límites de AUT-8); por defecto rigen los defaults.
   env?: Record<string, string>;
+  // AUT-29: un mailer propio (con compuerta o fallas a pedido); por defecto el FakeMailer simple.
+  mailer?: FakeMailer;
 };
 
 // Base efímera migrada + seed real + app en 127.0.0.1:<puerto libre>. Sin Portal real.
@@ -100,7 +102,7 @@ export const startStack = async (options: StackOptions = {}): Promise<Stack> => 
   if (!clientSecret) throw new Error('el seed no entregó el secreto');
 
   const logs = captureLogs();
-  const mailer = createFakeMailer();
+  const mailer = options.mailer ?? createFakeMailer();
   const app = buildApp(result.config, {
     logStream: logs.stream,
     mailer,

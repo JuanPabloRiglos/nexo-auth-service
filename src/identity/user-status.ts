@@ -1,5 +1,5 @@
 import { recordAuditEvent } from '../audit/audit-events.ts';
-import { revokeAccount } from '../oidc/revocation.ts';
+import { revokeEverythingForUser } from './revoke-user.ts';
 import { transaction, type Db } from '../shared/db.ts';
 
 // AUT-18: suspender / reactivar a una persona. El endpoint de S3 reusará estas dos funciones.
@@ -21,18 +21,12 @@ const change = (db: Db, params: UserStatusParams, target: Target): Promise<UserS
     if (current === undefined) return { outcome: 'not_found' };
     if (current === target) return { outcome: 'unchanged', status: current };
     if (target === 'suspended') {
-      // security_version +1 invalida cualquier cookie/sesión vieja aunque se reactive después.
+      // security_version +1 invalida cualquier cookie/sesión vieja aunque se reactive después (D8 de AUT-29).
       await client.query(
-        `UPDATE users SET status = 'suspended', security_version = security_version + 1, disabled_at = $2, updated_at = $2
-         WHERE id = $1`,
+        `UPDATE users SET status = 'suspended', disabled_at = $2, updated_at = $2 WHERE id = $1`,
         [userId, now],
       );
-      await client.query(
-        `UPDATE sso_sessions SET revoked_at = $2, revoke_reason = 'security_version'
-         WHERE user_id = $1 AND revoked_at IS NULL`,
-        [userId, now],
-      );
-      await revokeAccount(client, userId);
+      await revokeEverythingForUser(client, userId, now);
     } else {
       // security_version NO baja: lo viejo no revive, la persona tiene que iniciar sesión de nuevo.
       await client.query(`UPDATE users SET status = 'active', disabled_at = NULL, updated_at = $2 WHERE id = $1`, [
