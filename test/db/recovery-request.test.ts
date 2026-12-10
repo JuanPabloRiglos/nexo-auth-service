@@ -28,6 +28,21 @@ export const expectNoSecrets = (stack: Stack, secrets: string[]) => {
 describe('Pedir el link de recuperación (AUT-29 D2 a D5)', () => {
   const { stack, mailer } = recoverySuite({ env: HIGH });
 
+  it('AUT-32-AC1: los frenos recovery_ip, recovery_email y recovery_verify_ip llevan el HMAC (no sha256) de la IP y el email', async () => {
+    const app = stack();
+    await createUser(app, { email: ANA, password: PASSWORD });
+    await clearThrottle(app);
+    expect((await requestLink(app, ANA)).status).toBe(202);
+    expect((await checkToken(app, randomBytes(32).toString('base64url'))).status).toBe(400);
+    const key = async (scope: string) =>
+      (await rows(app, 'SELECT key_hash FROM login_throttle WHERE scope = $1', [scope])).map((r) => r.key_hash as Buffer);
+    expect((await key('recovery_ip'))[0]!.equals(app.pii.ip('127.0.0.1'))).toBe(true);
+    expect((await key('recovery_verify_ip'))[0]!.equals(app.pii.ip('127.0.0.1'))).toBe(true);
+    expect((await key('recovery_email'))[0]!.equals(app.pii.email(ANA))).toBe(true);
+    expect((await key('recovery_ip'))[0]!.equals(sha256('127.0.0.1'))).toBe(false);
+    expect((await key('recovery_email'))[0]!.equals(sha256(ANA))).toBe(false);
+  });
+
   it('AUT-29-AC2: cuenta activa -> 202, un token vivo con el SHA-256 del token del mail, link al origen del issuer y auditoría sent', async () => {
     const app = stack();
     const userId = await createUser(app, { email: ANA, password: PASSWORD });
@@ -59,7 +74,7 @@ describe('Pedir el link de recuperación (AUT-29 D2 a D5)', () => {
     const audit = await rows(app, "SELECT actor_user_id, metadata FROM audit_events WHERE action = 'auth.recovery.requested'");
     expect(audit).toHaveLength(1);
     expect(audit[0].actor_user_id).toBe(userId);
-    expect(audit[0].metadata).toEqual({ emailHash: sha256(ANA).toString('hex'), reason: 'sent' });
+    expect(audit[0].metadata).toEqual({ emailHash: app.pii.auditEmail(ANA), reason: 'sent' });
     expectNoSecrets(app, [token, ANA, PASSWORD]);
   });
 
@@ -107,13 +122,13 @@ describe('Pedir el link de recuperación (AUT-29 D2 a D5)', () => {
     await app.db.query("DELETE FROM login_throttle WHERE scope = 'recovery_email'");
     await app.db.query(
       "INSERT INTO login_throttle (scope, key_hash, tat) VALUES ('recovery_email', $1, now() + interval '1 hour')",
-      [sha256(ANA)],
+      [app.pii.email(ANA)],
     );
     for (const [email, reason] of cases) {
       const res = await requestLink(app, email);
       expect(res.status, email).toBe(202);
       expect(res.body, email).toEqual(baseline.body);
-      const audit = await rows(app, "SELECT metadata FROM audit_events WHERE action = 'auth.recovery.requested' AND metadata->>'emailHash' = $1 ORDER BY id DESC LIMIT 1", [sha256(email).toString('hex')]);
+      const audit = await rows(app, "SELECT metadata FROM audit_events WHERE action = 'auth.recovery.requested' AND metadata->>'emailHash' = $1 ORDER BY id DESC LIMIT 1", [app.pii.auditEmail(email)]);
       expect(audit[0].metadata.reason, email).toBe(reason);
     }
     expect(mailer.started()).toBe(0);
@@ -167,7 +182,7 @@ describe('Pedir el link de recuperación (AUT-29 D2 a D5)', () => {
       expect(app.logs.lines().some((line) => line.msg === 'recovery.mail_failed')).toBe(true);
     });
     await vi.waitFor(async () => {
-      expect((await rows(app, "SELECT 1 FROM login_throttle WHERE scope = 'recovery_email' AND key_hash = $1", [sha256(ANA)]))).toHaveLength(0);
+      expect((await rows(app, "SELECT 1 FROM login_throttle WHERE scope = 'recovery_email' AND key_hash = $1", [app.pii.email(ANA)]))).toHaveLength(0);
     });
     expect(mailer.sent).toHaveLength(0);
     const firstHash = (await rows(app, 'SELECT token_hash FROM password_recovery_tokens'))[0].token_hash;

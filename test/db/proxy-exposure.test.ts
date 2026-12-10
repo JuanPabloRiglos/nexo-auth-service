@@ -1,9 +1,7 @@
-import { createHash } from 'node:crypto';
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { ensureAccountClient } from '../../src/account/account-client.ts';
-import { ipKey } from '../../src/security/client-ip.ts';
 import {
   authorizeUrl,
   Browser,
@@ -18,7 +16,6 @@ import {
 const EDGE_ORIGIN = 'https://auth.localhost:8443';
 const FORWARDED = { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'auth.localhost:8443' };
 const WRONG = 'una-clave-incorrecta-larga';
-const sha = (value: string) => createHash('sha256').update(value).digest();
 
 const cookieLine = (lines: string[], name: string) => lines.find((l) => l.startsWith(`${name}=`));
 const flags = (line: string | undefined) => (line ?? '').split(';').slice(1).map((s) => s.trim().toLowerCase());
@@ -100,7 +97,7 @@ describe('AUT-13 proxy confiable y modo expuesto (PostgreSQL real)', () => {
     const audit = await loopback.db.query("SELECT ip FROM audit_events WHERE action = 'auth.login.failed'");
     expect(audit.rows).toEqual([{ ip: '::1' }]);
     const throttle = await loopback.db.query("SELECT key_hash FROM login_throttle WHERE scope = 'login_ip'");
-    expect(throttle.rows.map((r: any) => r.key_hash)).toEqual([sha(ipKey('::1'))]);
+    expect(throttle.rows.map((r: any) => r.key_hash)).toEqual([loopback.pii.ip('::1')]);
   });
 
   it('AUT-13-AC3: en proxied un peer no confiable recibe 403 y no llega a la lógica; /livez y /readyz pasan', async () => {

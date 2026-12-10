@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { Type } from 'typebox';
@@ -9,10 +8,10 @@ import { parseHomeUrl } from '../access/home-url.ts';
 import { ensureOpenAccess } from '../access/open-access.ts';
 import { recordAuditEvent } from '../audit/audit-events.ts';
 import type { Authenticator } from '../identity/authenticate.ts';
-import { auditEmailHash, emailDigest } from '../identity/email.ts';
+import type { PiiHasher } from '../identity/pii-hash.ts';
 import { HashCapacityError } from '../identity/hash-limiter.ts';
 import type { Oidc } from '../oidc/index.ts';
-import { auditIp, ipKey } from '../security/client-ip.ts';
+import { auditIp } from '../security/client-ip.ts';
 import { consume } from '../security/throttle.ts';
 import { ssoSessionExpired } from '../sessions/sso-sessions.ts';
 import type { Db } from '../shared/db.ts';
@@ -66,6 +65,8 @@ export type PortalDeps = {
   // AUT-20 D1: con `library` las rutas de logout del Portal dan siempre 404.
   logoutUi: 'library' | 'portal';
   login: { emailLimit: number; ipLimit: number; windowS: number };
+  // AUT-32: digests con clave de email e IP para los frenos y la auditoría.
+  pii: PiiHasher;
 };
 
 // Espera sugerida cuando la cola de hashes está llena (D7).
@@ -87,7 +88,7 @@ const SessionBody = Type.Object(
 );
 
 export const registerPortalRoutes = (app: FastifyInstance, deps: PortalDeps): void => {
-  const { db, oidc, authenticate, issuerOrigin, login, logoutUi } = deps;
+  const { db, oidc, authenticate, issuerOrigin, login, logoutUi, pii } = deps;
 
   // T13: la interacción se resuelve por la cookie `_interaction` (path /v1/portal) y el uid
   // tiene que coincidir; todo lo demás es el mismo 404 genérico.
@@ -158,7 +159,7 @@ export const registerPortalRoutes = (app: FastifyInstance, deps: PortalDeps): vo
         const ip = await consume(
           db,
           'login_ip',
-          createHash('sha256').update(ipKey(request.ip)).digest(),
+          pii.ip(request.ip),
           login.ipLimit,
           login.windowS,
           now,
@@ -167,7 +168,7 @@ export const registerPortalRoutes = (app: FastifyInstance, deps: PortalDeps): vo
           request.log.warn({ scope: 'login_ip' }, 'login.throttled');
           return sendRateLimited(request, reply, ip.retryAfterS);
         }
-        const email = await consume(db, 'login_email', emailDigest(body.email), login.emailLimit, login.windowS, now);
+        const email = await consume(db, 'login_email', pii.email(body.email), login.emailLimit, login.windowS, now);
         if (!email.allowed) {
           request.log.warn({ scope: 'login_email' }, 'login.throttled');
           return sendRateLimited(request, reply, email.retryAfterS);
@@ -185,7 +186,7 @@ export const registerPortalRoutes = (app: FastifyInstance, deps: PortalDeps): vo
       const audit = {
         requestId: request.id,
         ip: auditIp(request.ip),
-        emailHash: auditEmailHash(body.email),
+        emailHash: pii.auditEmail(body.email),
         clientId: interaction.clientId,
       };
 

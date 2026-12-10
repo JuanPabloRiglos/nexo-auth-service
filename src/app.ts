@@ -4,8 +4,10 @@ import middie from '@fastify/middie';
 import { registerAccountRoutes } from './account/routes.ts';
 import { createAuthenticator } from './identity/authenticate.ts';
 import { createHashLimiter } from './identity/hash-limiter.ts';
+import { createPiiHasher } from './identity/pii-hash.ts';
 import type { Mailer } from './mail/mailer.ts';
 import { createSmtpMailer } from './mail/smtp-mailer.ts';
+import { createCleanupScheduler } from './ops/cleanup-scheduler.ts';
 import { ipKey } from './security/client-ip.ts';
 import { createFloodLimiter } from './security/flood-limit.ts';
 import { createProxyGuard } from './security/proxy-guard.ts';
@@ -36,6 +38,8 @@ export type AppDeps = {
   mailer?: Mailer;
   // Solo tests: hooks del adapter/provider (Q6, Q9) y placeholder del secreto de los clients.
   oidc?: { hooks?: OidcTestHooks; clientSecretPlaceholder?: string };
+  // Solo tests: retardo de la primera corrida de la limpieza (default 60 s) y tamaño del lote (default 1000).
+  cleanup?: { firstRunDelayMs: number; batchSize?: number };
 };
 
 declare module 'fastify' {
@@ -67,7 +71,10 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
   const db = deps.db ?? createPool(config);
   db.on('error', (err) => app.log.warn({ dbError: describeDbError(err) }, 'idle pg client error'));
   app.decorate('db', db);
+  // La limpieza en proceso (AUT-32) se cancela antes de cerrar el Pool.
+  let stopCleanup: (() => Promise<void>) | undefined;
   app.addHook('onClose', async () => {
+    await stopCleanup?.();
     await db.end();
   });
 
@@ -154,8 +161,9 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
     ...(deps.oidc?.clientSecretPlaceholder ? { clientSecretPlaceholder: deps.oidc.clientSecretPlaceholder } : {}),
   });
   const hashLimiter = createHashLimiter(config.hash);
+  const pii = createPiiHasher(config.piiHashKey);
   const recoveryService = createRecoveryService({
-    db, mailer, hashLimiter, recovery: config.recovery, log: app.log, clock: () => new Date(),
+    db, mailer, hashLimiter, pii, recovery: config.recovery, log: app.log, clock: () => new Date(),
     issuerOrigin: new URL(config.oidc.issuer).origin,
   });
   app.decorate('drainRecoveryMail', () => recoveryService.drain());
@@ -170,16 +178,34 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
     issuerOrigin: new URL(config.oidc.issuer).origin,
     logoutUi: config.oidc.logoutUi,
     login: config.login,
+    pii,
   });
   registerAccountRoutes(app, {
     db, oidc, issuer: config.oidc.issuer, accountClientId: config.accountClientId, limits: config.account,
   });
   registerSignupRoutes(app, {
-    db, oidc, config,
-    service: createSignupService({ db, mailer, hashLimiter, codeKey: config.signupCodeKey, clock: () => new Date() }),
+    db, oidc, config, pii,
+    service: createSignupService({ db, mailer, hashLimiter, pii, codeKey: config.signupCodeKey, clock: () => new Date() }),
   });
 
-  registerRecoveryRoutes(app, { db, config, service: recoveryService });
+  // AUT-32 D5: limpieza de filas vencidas en proceso; arranca después del `listen`. `0` la apaga.
+  if (config.cleanupIntervalS > 0) {
+    const scheduler = createCleanupScheduler({
+      db,
+      log: app.log,
+      intervalS: config.cleanupIntervalS,
+      limits: {
+        auditRetentionDays: config.auditRetentionDays,
+        ...(deps.cleanup?.batchSize ? { batchSize: deps.cleanup.batchSize } : {}),
+      },
+      ...(deps.cleanup ? { firstRunDelayMs: deps.cleanup.firstRunDelayMs } : {}),
+    });
+    stopCleanup = scheduler.stop;
+    app.addHook('onListen', async () => {
+      scheduler.start();
+    });
+  }
+  registerRecoveryRoutes(app, { db, config, pii, service: recoveryService });
 
   // `app.use` existe cuando middie terminó de cargar (registro diferido de Fastify).
   void app.register(middie).after(() => {

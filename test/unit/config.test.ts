@@ -172,6 +172,9 @@ describe('loadConfig', () => {
       requestLimitPerMin: 300,
       mail: { smtpUrl: VALID.MAIL_SMTP_URL, from: VALID.MAIL_FROM },
       signupCodeKey: VALID.SIGNUP_CODE_KEY,
+      piiHashKey: VALID.PII_HASH_KEY,
+      auditRetentionDays: 90,
+      cleanupIntervalS: 3600,
       signup: { ipLimit: 20, emailLimit: 3, verifyIpLimit: 30, verifyEmailLimit: 10, windowS: 900 },
       account: { writeLimit: 60, writeWindowS: 900, appCreateLimit: 10, appCreateWindowS: 86400 },
       recovery: { ipLimit: 3, emailLimit: 1, windowS: 3600, verifyIpLimit: 30, verifyWindowS: 900 },
@@ -271,6 +274,34 @@ describe('loadConfig: mail y SIGNUP_CODE_KEY (AUT-14)', () => {
       expect(errors.map((e) => e.path)).toContain('/SIGNUP_CODE_KEY');
       expect(JSON.stringify(errors)).not.toContain(bad);
     }
+  });
+});
+
+describe('loadConfig: PII_HASH_KEY, retención y limpieza (AUT-32)', () => {
+  it('AUT-32-AC2: sin PII_HASH_KEY o con 42 caracteres falla en /PII_HASH_KEY sin filtrar el valor', () => {
+    const { PII_HASH_KEY: _omit, ...without } = BASE_ENV as Record<string, string>;
+    expect(failed(without).map((e) => e.path)).toContain('/PII_HASH_KEY');
+    const short = 'k'.repeat(42);
+    const errors = failed({ ...BASE_ENV, PII_HASH_KEY: short });
+    expect(errors.map((e) => e.path)).toContain('/PII_HASH_KEY');
+    expect(JSON.stringify(errors)).not.toContain(short);
+    expect(loadConfig({ ...BASE_ENV, PII_HASH_KEY: 'k'.repeat(43) }).ok).toBe(true);
+  });
+
+  it('AUT-32-AC2: AUDIT_RETENTION_DAYS default 90, acepta 7 y 730, rechaza 6 y 731', () => {
+    expect(loadConfig({ ...BASE_ENV })).toMatchObject({ ok: true, config: { auditRetentionDays: 90 } });
+    for (const ok of ['7', '730']) {
+      expect(loadConfig({ ...BASE_ENV, AUDIT_RETENTION_DAYS: ok })).toMatchObject({ ok: true, config: { auditRetentionDays: Number(ok) } });
+    }
+    for (const bad of ['6', '731']) {
+      expect(failed({ ...BASE_ENV, AUDIT_RETENTION_DAYS: bad }).map((e) => e.path)).toContain('/AUDIT_RETENTION_DAYS');
+    }
+  });
+
+  it('AUT-32-AC2: CLEANUP_INTERVAL_S default 3600, 0 es válido (apaga), 86401 se rechaza', () => {
+    expect(loadConfig({ ...BASE_ENV })).toMatchObject({ ok: true, config: { cleanupIntervalS: 3600 } });
+    expect(loadConfig({ ...BASE_ENV, CLEANUP_INTERVAL_S: '0' })).toMatchObject({ ok: true, config: { cleanupIntervalS: 0 } });
+    expect(failed({ ...BASE_ENV, CLEANUP_INTERVAL_S: '86401' }).map((e) => e.path)).toContain('/CLEANUP_INTERVAL_S');
   });
 });
 

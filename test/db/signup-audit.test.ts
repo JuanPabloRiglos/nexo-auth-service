@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import { emailDigest } from '../../src/identity/email.ts';
 import { CLIENT_ID, EMAIL } from './oidc-harness.ts';
 import { codeFromMail, raceVerifications, signupSuite, startSignup, wrongCode } from './signup-harness.ts';
 
@@ -29,7 +28,7 @@ describe('Auditoría del registro', () => {
       'SELECT * FROM audit_events ORDER BY occurred_at, id',
     );
     const meta = (email: string, extra = {}) => ({
-      emailHash: emailDigest(email).toString('hex'), clientId: CLIENT_ID, ...extra,
+      emailHash: stack().pii.auditEmail(email), clientId: CLIENT_ID, ...extra,
     });
     expect(rows.map(({ action, metadata }) => [action, metadata])).toEqual([
       ['auth.signup.code_requested', meta(fresh, { accountExists: false })],
@@ -52,7 +51,7 @@ describe('Auditoría del registro', () => {
     );
     expect(rows).toEqual([{
       actor_user_id: actor,
-      metadata: { clientId: CLIENT_ID, emailHash: emailDigest(email).toString('hex'), reason },
+      metadata: { clientId: CLIENT_ID, emailHash: stack().pii.auditEmail(email), reason },
     }]);
   };
 

@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { buildApp } from '../../src/app.ts';
 import * as passwordModule from '../../src/identity/password.ts';
 import { loadConfig } from '../../src/shared/config.ts';
-import { Browser, EMAIL, PASSWORD, postLogin, sha256, startInteraction, startStack, type Stack } from './oidc-harness.ts';
+import { Browser, EMAIL, PASSWORD, postLogin, startInteraction, startStack, type Stack } from './oidc-harness.ts';
 
 vi.mock('../../src/identity/password.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/identity/password.ts')>();
@@ -44,7 +44,7 @@ describe('AUT-8 freno del login por email e IP (PostgreSQL real)', () => {
   const advance = (ms: number) => vi.setSystemTime(Date.now() + ms);
   const verifyCalls = () => vi.mocked(passwordModule.verifyPassword).mock.calls.length;
   const emailRow = async (email: string) =>
-    (await stack.db.query<{ tat: Date }>("SELECT tat FROM login_throttle WHERE scope = 'login_email' AND key_hash = $1", [sha256(email)])).rows[0];
+    (await stack.db.query<{ tat: Date }>("SELECT tat FROM login_throttle WHERE scope = 'login_email' AND key_hash = $1", [stack.pii.email(email)])).rows[0];
 
   const setup = async (xff?: string) => {
     const browser = new Browser();
@@ -135,7 +135,7 @@ describe('AUT-8 freno del login por email e IP (PostgreSQL real)', () => {
     freeze();
     const { post } = await setup();
     await stack.db.query("INSERT INTO login_throttle (scope, key_hash, tat) VALUES ('login_email', $1, $2)", [
-      sha256(EMAIL),
+      stack.pii.email(EMAIL),
       new Date(t0 + 10 * 3_600_000),
     ]);
     const blocked = await post(EMAIL);

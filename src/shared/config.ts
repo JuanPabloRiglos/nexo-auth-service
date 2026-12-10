@@ -39,6 +39,10 @@ export type AuthConfig = Readonly<{
   // AUT-14: correo saliente (SMTP) y clave HMAC para códigos de registro.
   mail: Readonly<{ smtpUrl: string; from: string }>;
   signupCodeKey: string;
+  // AUT-32: clave HMAC de los digests de email e IP; retención de auditoría y limpieza de filas vencidas.
+  piiHashKey: string;
+  auditRetentionDays: number;
+  cleanupIntervalS: number;
   signup: Readonly<{
     ipLimit: number;
     emailLimit: number;
@@ -99,6 +103,9 @@ const EnvSchema = Type.Object({
   MAIL_SMTP_URL: Type.String({ minLength: 1 }),
   MAIL_FROM: Type.String({ minLength: 1 }),
   SIGNUP_CODE_KEY: Type.String({ minLength: 1 }),
+  PII_HASH_KEY: Type.String({ minLength: 1 }),
+  AUDIT_RETENTION_DAYS: Type.Optional(Type.String({ pattern: INT, default: '90' })),
+  CLEANUP_INTERVAL_S: Type.Optional(Type.String({ pattern: INT, default: '3600' })),
   SIGNUP_IP_LIMIT: Type.Optional(Type.String({ pattern: INT, default: '20' })),
   SIGNUP_EMAIL_LIMIT: Type.Optional(Type.String({ pattern: INT, default: '3' })),
   SIGNUP_VERIFY_IP_LIMIT: Type.Optional(Type.String({ pattern: INT, default: '30' })),
@@ -364,6 +371,18 @@ export const loadConfig = (env: Env): LoadConfigResult => {
     errors.push({ path: '/SIGNUP_CODE_KEY', reason: 'must be at least 43 base64url characters' });
   }
 
+  if (input.PII_HASH_KEY && !/^[A-Za-z0-9_-]{43,}$/.test(input.PII_HASH_KEY)) {
+    errors.push({ path: '/PII_HASH_KEY', reason: 'must be at least 43 base64url characters' });
+  }
+  const auditRetentionDays = Number(input.AUDIT_RETENTION_DAYS);
+  if (/^[0-9]+$/.test(input.AUDIT_RETENTION_DAYS ?? '') && (auditRetentionDays < 7 || auditRetentionDays > 730)) {
+    errors.push({ path: '/AUDIT_RETENTION_DAYS', reason: 'must be between 7 and 730' });
+  }
+  const cleanupIntervalS = Number(input.CLEANUP_INTERVAL_S);
+  if (/^[0-9]+$/.test(input.CLEANUP_INTERVAL_S ?? '') && cleanupIntervalS > 86400) {
+    errors.push({ path: '/CLEANUP_INTERVAL_S', reason: 'must be between 0 and 86400' });
+  }
+
   if (errors.length > 0) return { ok: false, errors };
 
   return {
@@ -390,6 +409,9 @@ export const loadConfig = (env: Env): LoadConfigResult => {
       requestLimitPerMin,
       mail: Object.freeze({ smtpUrl: input.MAIL_SMTP_URL as string, from: input.MAIL_FROM as string }),
       signupCodeKey: input.SIGNUP_CODE_KEY as string,
+      piiHashKey: input.PII_HASH_KEY as string,
+      auditRetentionDays,
+      cleanupIntervalS,
       signup,
       account,
       recovery,

@@ -107,7 +107,13 @@ CLI: `pnpm ops:cleanup` (`src/cli/cleanup.ts`, una corrida, imprime conteos por 
 ## 📈 Progreso
 
 - 2026-12-10: issue armado por el orquestador (Opus) a partir del triage de AUTH-013; vuelta 1 del crítico aplicada.
+- 2026-12-10: implementado (sin commitear, a revisión): tests en rojo primero (`pii-hash`, `config`, `cleanup`, `cleanup-scheduler`, `pii-hash-db`), D1/D2 en todos los llamadores (login y registro), D3/D4 (`src/ops/cleanup.ts`), D5 (`src/ops/cleanup-scheduler.ts`), CLI `pnpm ops:cleanup`, D6 (`PII_HASH_KEY` en `dev-keys.ts`) y D7 (docs, CHANGELOG, CLAUDE.md, `.env.example`). Tests previos adaptados por AC5: `login-audit`, `login-throttle` y `signup-audit` (usaban SHA-256 del email), `oidc-harness` y `test/helpers/config.ts` (suman `PII_HASH_KEY`) y el `toEqual` de `config.test.ts`.
 
 ## Desvíos respecto del issue
 
-- (los completa el implementador)
+- Tras mergear `dev` con AUT-29: `password_recovery_tokens` entra a la limpieza (`expires_at < now - 1 día`) y los frenos `recovery_ip`/`recovery_email`/`recovery_verify_ip` usan el hasher pii (HMAC); tests de AUT-29 adaptados.
+- `ops/staging/generate-env.ts` y `docs/runbooks/deploy.md` no existen en la rama: no se tocaron (el secreto nuevo queda documentado en `.env.example`, CHANGELOG y arquitectura). No hay Dockerfile: "también en la imagen" no aplica todavía.
+- AC4: en vez de un reloj falso, la primera corrida tiene un retardo inyectable (`AppDeps.cleanup.firstRunDelayMs`, default 60 s) y los tests usan retardos cortos con timers reales.
+- `runCleanup` no aborta ante el error de una tabla: lo acumula en `errors` y sigue con las demás; el scheduler loguea `cleanup.failed` (warn) si hay errores.
+- Revisión de Opus: CHANGELOG sin NUL ni CRLF (`email + NUL` en texto); `runCleanup` acepta `signal` (se mira antes de cada tabla y lote) y `stop()` lo aborta antes de esperar la corrida; `cleanup.failed` lleva `durationMs`; test de cierre con retardo corto y otro con corrida en curso (lote de 1 fila).
+- El harness de tests apaga la limpieza en proceso (`CLEANUP_INTERVAL_S=0`) salvo que el test la pida.

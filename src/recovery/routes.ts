@@ -1,11 +1,11 @@
-import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { Type } from 'typebox';
 
 import { strictValidatorCompiler } from '../account/strict-validator.ts';
 import { HashCapacityError } from '../identity/hash-limiter.ts';
 import { HASH_QUEUE_RETRY_AFTER_S, requirePortalOrigin, sendError, sendRateLimited } from '../portal/routes.ts';
-import { auditIp, ipKey } from '../security/client-ip.ts';
+import type { PiiHasher } from '../identity/pii-hash.ts';
+import { auditIp } from '../security/client-ip.ts';
 import { consume } from '../security/throttle.ts';
 import type { AuthConfig } from '../shared/config.ts';
 import type { Db } from '../shared/db.ts';
@@ -14,7 +14,7 @@ import { RecoveryError } from './errors.ts';
 import { RECOVERY_RESPONSE_FLOOR_MS, type RecoveryContext, type RecoveryService } from './service.ts';
 import { TOKEN_PATTERN, TOKEN_TTL_S } from './tokens.ts';
 
-type RouteDeps = { db: Db; config: AuthConfig; service: RecoveryService };
+type RouteDeps = { db: Db; config: AuthConfig; service: RecoveryService; pii: PiiHasher };
 
 // Body estricto como la consola (AUT-24): sin coerción de tipos ni descarte silencioso de campos extra.
 const RequestBody = Type.Object({ email: Type.String({ maxLength: 320 }) }, { additionalProperties: false });
@@ -26,9 +26,9 @@ const CompleteBody = Type.Object(
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-export const registerRecoveryRoutes = (app: FastifyInstance, { db, config, service }: RouteDeps): void => {
+export const registerRecoveryRoutes = (app: FastifyInstance, { db, config, service, pii }: RouteDeps): void => {
   const onRequest = requirePortalOrigin(new URL(config.oidc.issuer).origin);
-  const ipDigest = (request: FastifyRequest) => createHash('sha256').update(ipKey(request.ip)).digest();
+  const ipDigest = (request: FastifyRequest) => pii.ip(request.ip);
   const context = (request: FastifyRequest): RecoveryContext => ({
     requestId: request.id, ip: auditIp(request.ip), log: request.log,
   });

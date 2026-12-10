@@ -2,8 +2,8 @@ import { authorizeClient, findApplicationSignupInfo, type Queryable } from '../a
 import { accessDenialReason, type DenialReason } from '../access/denial-reason.ts';
 import { linkApplication } from '../access/link-application.ts';
 import { recordAuditEvent } from '../audit/audit-events.ts';
-import { auditEmailHash } from '../identity/email.ts';
 import type { HashLimiter } from '../identity/hash-limiter.ts';
+import type { PiiHasher } from '../identity/pii-hash.ts';
 import { hashPassword } from '../identity/password.ts';
 import type { Mailer } from '../mail/mailer.ts';
 import { transaction, type Db } from '../shared/db.ts';
@@ -19,10 +19,10 @@ import { profileDetails, signupEmail } from './policy.ts';
 
 export type SignupContext = { uid: string; clientId: string; requestId: string; ip: string | null };
 
-type SignupDeps = { db: Db; mailer: Mailer; codeKey: string; clock: () => Date; hashLimiter: HashLimiter };
+type SignupDeps = { db: Db; mailer: Mailer; codeKey: string; clock: () => Date; hashLimiter: HashLimiter; pii: PiiHasher };
 
-const hashMetadata = (ctx: SignupContext, email: string) => ({
-  emailHash: auditEmailHash(email),
+const hashMetadata = (pii: PiiHasher, ctx: SignupContext, email: string) => ({
+  emailHash: pii.auditEmail(email),
   clientId: ctx.clientId,
 });
 
@@ -46,7 +46,7 @@ const requireVerified = (challenge: Challenge | undefined, now: Date): Challenge
   return challenge;
 };
 
-export const createSignupService = ({ db, mailer, codeKey, clock, hashLimiter }: SignupDeps) => {
+export const createSignupService = ({ db, mailer, codeKey, clock, hashLimiter, pii }: SignupDeps) => {
   const key = Buffer.from(codeKey, 'base64url');
   const findForInteraction = async (ctx: SignupContext) => {
     const app = await openApplication(db, ctx.clientId);
@@ -59,7 +59,7 @@ export const createSignupService = ({ db, mailer, codeKey, clock, hashLimiter }:
     reason: 'mismatch' | 'expired' | 'exhausted' | 'suspended', now: Date, userId: string | null = null,
   ) => recordAuditEvent(client, {
     action: 'auth.signup.code_failed', actorUserId: userId, tenantId, requestId: ctx.requestId, ip: ctx.ip,
-    metadata: { clientId: ctx.clientId, emailHash: email === undefined ? null : auditEmailHash(email), reason },
+    metadata: { clientId: ctx.clientId, emailHash: email === undefined ? null : pii.auditEmail(email), reason },
   }, now);
 
   return {
@@ -112,7 +112,7 @@ export const createSignupService = ({ db, mailer, codeKey, clock, hashLimiter }:
         tenantId: issued.app.tenantId,
         requestId: ctx.requestId,
         ip: ctx.ip,
-        metadata: { ...hashMetadata(ctx, email), accountExists: issued.userId !== undefined },
+        metadata: { ...hashMetadata(pii, ctx, email), accountExists: issued.userId !== undefined },
       }, issued.now);
       return { mailFailed };
     },
@@ -157,7 +157,7 @@ export const createSignupService = ({ db, mailer, codeKey, clock, hashLimiter }:
           }
           await recordAuditEvent(client, {
             action: 'auth.signup.app_linked', actorUserId: user.id, tenantId: currentApp.tenantId,
-            requestId: ctx.requestId, ip: ctx.ip, metadata: { ...hashMetadata(ctx, email), addedAccess },
+            requestId: ctx.requestId, ip: ctx.ip, metadata: { ...hashMetadata(pii, ctx, email), addedAccess },
           }, now);
           return { type: 'linked', userId: user.id, addedAccess } as const;
         });
@@ -200,7 +200,7 @@ export const createSignupService = ({ db, mailer, codeKey, clock, hashLimiter }:
           if (!(await consumeChallenge(client, challenge.id, now))) throw new CodeExpiredError();
           await recordAuditEvent(client, {
             action: 'auth.signup.account_created', actorUserId: userId, tenantId: currentApp.tenantId,
-            requestId: ctx.requestId, ip: ctx.ip, metadata: hashMetadata(ctx, email),
+            requestId: ctx.requestId, ip: ctx.ip, metadata: hashMetadata(pii, ctx, email),
           }, now);
           return userId;
         });

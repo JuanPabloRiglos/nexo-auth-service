@@ -7,7 +7,6 @@ import {
   EMAIL,
   PASSWORD,
   postLogin,
-  sha256,
   startInteraction,
   startStack,
   type Stack,
@@ -36,7 +35,7 @@ describe('AUT-8 auditoría del login (audit_events)', () => {
 
   const rows = async () =>
     (await stack.db.query('SELECT * FROM audit_events ORDER BY occurred_at, id')).rows as any[];
-  const hex = (email: string) => sha256(email).toString('hex');
+  const hex = (email: string) => stack.pii.email(email).toString('hex');
   const login = async (email: string, password: string, headers: Record<string, string> = {}) => {
     const browser = new Browser();
     const interactionId = await startInteraction(stack, browser);

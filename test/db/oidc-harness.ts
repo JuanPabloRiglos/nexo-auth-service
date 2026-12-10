@@ -3,6 +3,7 @@ import net from 'node:net';
 import pg from 'pg';
 
 import { buildApp } from '../../src/app.ts';
+import { createPiiHasher, type PiiHasher } from '../../src/identity/pii-hash.ts';
 import { generateDevKeys } from '../../src/cli/dev-keys.ts';
 import { runSeed } from '../../src/cli/seed-dev.ts';
 import { loadConfig, type AuthConfig } from '../../src/shared/config.ts';
@@ -40,6 +41,8 @@ export type Stack = {
   mailer: FakeMailer;
   jwks: { keys: Record<string, unknown>[] };
   config: AuthConfig;
+  // AUT-32: el mismo hasher de PII que usa la app (mismo PII_HASH_KEY).
+  pii: PiiHasher;
   env: Record<string, string>;
   close: () => Promise<void>;
 };
@@ -49,6 +52,8 @@ export type StackOptions = {
   clientSecretPlaceholder?: string;
   // Variables extra de la config (límites de AUT-8); por defecto rigen los defaults.
   env?: Record<string, string>;
+  // AUT-32: retardo de la primera corrida de la limpieza (default 60 s); solo tests.
+  cleanup?: { firstRunDelayMs: number; batchSize?: number };
   // AUT-29: un mailer propio (con compuerta o fallas a pedido); por defecto el FakeMailer simple.
   mailer?: FakeMailer;
 };
@@ -74,6 +79,9 @@ export const startStack = async (options: StackOptions = {}): Promise<Stack> => 
     MAIL_SMTP_URL: 'smtp://127.0.0.1:1025',
     MAIL_FROM: 'Nexo <no-reply@nexo.localhost>',
     SIGNUP_CODE_KEY: keys.signupCodeKey,
+    PII_HASH_KEY: keys.piiHashKey,
+    // AUT-32: sin limpieza en proceso salvo que el test la pida (los tests de db no esperan filas borradas).
+    CLEANUP_INTERVAL_S: '0',
     ...(options.env ?? {}),
   };
   const result = loadConfig(env);
@@ -106,6 +114,7 @@ export const startStack = async (options: StackOptions = {}): Promise<Stack> => 
   const app = buildApp(result.config, {
     logStream: logs.stream,
     mailer,
+    ...(options.cleanup ? { cleanup: options.cleanup } : {}),
     oidc: {
       ...(options.hooks ? { hooks: options.hooks } : {}),
       ...(options.clientSecretPlaceholder ? { clientSecretPlaceholder: options.clientSecretPlaceholder } : {}),
@@ -130,6 +139,7 @@ export const startStack = async (options: StackOptions = {}): Promise<Stack> => 
     mailer,
     jwks: JSON.parse(keys.jwks) as { keys: Record<string, unknown>[] },
     config: result.config,
+    pii: createPiiHasher(result.config.piiHashKey),
     env,
     close: async () => {
       await app.close();

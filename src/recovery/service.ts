@@ -1,5 +1,5 @@
 import { recordAuditEvent } from '../audit/audit-events.ts';
-import { auditEmailHash, emailDigest } from '../identity/email.ts';
+import type { PiiHasher } from '../identity/pii-hash.ts';
 import type { HashLimiter } from '../identity/hash-limiter.ts';
 import { hashPassword } from '../identity/password.ts';
 import { revokeEverythingForUser } from '../identity/revoke-user.ts';
@@ -25,6 +25,7 @@ type RecoveryDeps = {
   db: Db;
   mailer: Mailer;
   hashLimiter: HashLimiter;
+  pii: PiiHasher;
   recovery: AuthConfig['recovery'];
   // Origen de OIDC_ISSUER: el link del mail se arma SOLO con esto, nunca con el Host del request.
   issuerOrigin: string;
@@ -42,7 +43,7 @@ const classifyMailError = (error: unknown): { errCode?: string; responseCode?: n
   };
 };
 
-export const createRecoveryService = ({ db, mailer, hashLimiter, recovery, issuerOrigin, log, clock }: RecoveryDeps) => {
+export const createRecoveryService = ({ db, mailer, hashLimiter, pii, recovery, issuerOrigin, log, clock }: RecoveryDeps) => {
   // D4: envíos en curso. `drain` (hook onClose) los espera para no cortar un envío ni dejar queries después del cierre.
   const pending = new Set<Promise<void>>();
 
@@ -94,11 +95,11 @@ export const createRecoveryService = ({ db, mailer, hashLimiter, recovery, issue
     // `email` ya viene normalizado y validado (400 si no). El freno por IP lo aplica la ruta ANTES.
     async requestRecovery(ctx: RecoveryContext, email: string): Promise<void> {
       const now = clock();
-      const key = emailDigest(email);
+      const key = pii.email(email);
       const audit = (reason: RequestReason, userId: string | null = null) =>
         recordAuditEvent(db, {
           action: 'auth.recovery.requested', actorUserId: userId, tenantId: null, requestId: ctx.requestId, ip: ctx.ip,
-          metadata: { emailHash: auditEmailHash(email), reason },
+          metadata: { emailHash: pii.auditEmail(email), reason },
         }, now);
 
       // Freno silencioso: 202 sin token ni mail, y el token válido anterior sigue valiendo (si no, un atacante
@@ -127,7 +128,7 @@ export const createRecoveryService = ({ db, mailer, hashLimiter, recovery, issue
         await insertToken(client, person.id, hashToken(token), now);
         await recordAuditEvent(client, {
           action: 'auth.recovery.requested', actorUserId: person.id, tenantId: null, requestId: ctx.requestId,
-          ip: ctx.ip, metadata: { emailHash: auditEmailHash(email), reason: 'sent' },
+          ip: ctx.ip, metadata: { emailHash: pii.auditEmail(email), reason: 'sent' },
         }, now);
         return 'sent';
       });
