@@ -12,6 +12,7 @@ export const BASE_ENV: Env = {
   MAIL_SMTP_URL: 'smtp://127.0.0.1:1025',
   MAIL_FROM: 'Nexo <no-reply@nexo.localhost>',
   SIGNUP_CODE_KEY: devKeys.signupCodeKey,
+  PII_HASH_KEY: devKeys.piiHashKey,
 };
 
 // Arma una config válida o falla fuerte: los tests de config usan `loadConfig` directo.

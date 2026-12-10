@@ -1,12 +1,11 @@
-import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { Type } from 'typebox';
 
-import { emailDigest } from '../identity/email.ts';
+import type { PiiHasher } from '../identity/pii-hash.ts';
 import { HashCapacityError } from '../identity/hash-limiter.ts';
 import type { Oidc } from '../oidc/index.ts';
 import { HASH_QUEUE_RETRY_AFTER_S, requirePortalOrigin, sendError, sendRateLimited } from '../portal/routes.ts';
-import { auditIp, ipKey } from '../security/client-ip.ts';
+import { auditIp } from '../security/client-ip.ts';
 import { consume } from '../security/throttle.ts';
 import type { AuthConfig } from '../shared/config.ts';
 import type { Db } from '../shared/db.ts';
@@ -14,7 +13,7 @@ import { EXPIRY_S, RESEND_S } from './challenges.ts';
 import { SignupError, SignupRateLimitError, type SignupErrorCode } from './errors.ts';
 import type { SignupContext, SignupService } from './service.ts';
 
-type RouteDeps = { db: Db; config: AuthConfig; oidc: Oidc; service: SignupService };
+type RouteDeps = { db: Db; config: AuthConfig; oidc: Oidc; service: SignupService; pii: PiiHasher };
 
 const errors = {
   VALIDATION_FAILED: [400, 'validation_error', 'Invalid request'],
@@ -48,10 +47,10 @@ const CompleteBody = Type.Object(
 );
 const VERIFY_EMAIL_WINDOW_S = 86_400;
 
-export const registerSignupRoutes = (app: FastifyInstance, { db, config, oidc, service }: RouteDeps): void => {
+export const registerSignupRoutes = (app: FastifyInstance, { db, config, oidc, service, pii }: RouteDeps): void => {
   const onRequest = requirePortalOrigin(new URL(config.oidc.issuer).origin);
   const limitIp = (request: FastifyRequest, scope: 'signup_ip' | 'signup_verify_ip', limit: number) =>
-    consume(db, scope, createHash('sha256').update(ipKey(request.ip)).digest(), limit, config.signup.windowS);
+    consume(db, scope, pii.ip(request.ip), limit, config.signup.windowS);
 
   const context = async (
     request: FastifyRequest, reply: FastifyReply, interactionId: string,
@@ -74,7 +73,7 @@ export const registerSignupRoutes = (app: FastifyInstance, { db, config, oidc, s
         const ctx = await context(request, reply, request.body.interactionId);
         if (!ctx) return reply;
         const email = service.requestEmail(request.body.email);
-        const limit = await consume(db, 'signup_email', emailDigest(email), config.signup.emailLimit, config.signup.windowS);
+        const limit = await consume(db, 'signup_email', pii.email(email), config.signup.emailLimit, config.signup.windowS);
         if (!limit.allowed) return sendRateLimited(request, reply, limit.retryAfterS);
 
         const issued = await service.requestCode(ctx, email);
@@ -99,7 +98,7 @@ export const registerSignupRoutes = (app: FastifyInstance, { db, config, oidc, s
         const { code } = request.body;
         const candidate = await service.prepareVerification(ctx, code);
         if (candidate.challenge) {
-          const limit = await consume(db, 'signup_verify_email', emailDigest(candidate.challenge.email_normalized),
+          const limit = await consume(db, 'signup_verify_email', pii.email(candidate.challenge.email_normalized),
             config.signup.verifyEmailLimit, VERIFY_EMAIL_WINDOW_S);
           if (!limit.allowed) return sendRateLimited(request, reply, limit.retryAfterS);
         }

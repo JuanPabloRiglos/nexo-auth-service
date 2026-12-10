@@ -19,6 +19,7 @@
     "proxy:test": "node --test \"ops/local-proxy/test/*.test.ts\"",
     "proxy:smoke": "node ops/local-proxy/smoke.ts",
     "keys:dev": "node src/cli/dev-keys.ts",
+    "ops:cleanup": "node --env-file=.env src/cli/cleanup.ts",
     "db:seed": "node --env-file=.env src/cli/seed-dev.ts",
     "account:setup": "node --env-file=.env src/cli/account-setup.ts",
     "user:suspend": "node --env-file=.env src/cli/user-status.ts suspend",
