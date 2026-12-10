@@ -38,6 +38,8 @@ export type AuditEvent = {
     // AUT-18 D5: opcional (la suspensión por CLI no tiene client).
     clientId?: string | null;
     targetUserId?: string;
+    // AUT-27: dueño anterior en `app.owner_assigned` (null si no había).
+    previousOwnerUserId?: string | null;
     // AUT-22 D2: nombres de los campos cambiados (nunca los valores).
     fields?: string[];
     reason?:
