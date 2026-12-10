@@ -1,0 +1,161 @@
+# Staging local de NEXO Auth + Portal (AUT-30 D8): la misma topología y configuración que producción (Caddy delante,
+# TLS, NODE_ENV=production), salvo origen, certificado y límites por IP. Se opera con `pnpm staging:*` (genera
+# `.env.staging` con secretos frescos, ignorado por git). Guía: ops/staging/README.md.
+name: nexo-staging
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.29.10.0/24
+          gateway: 172.29.10.1
+
+# Mismo entorno para auth, migrate y setup (el servicio y sus comandos de un solo uso ven lo mismo); migrate suma además
+# `.env.migrate`. Ningún contenedor de aplicación recibe las contraseñas de postgres ni del dueño (`.env.staging`, solo db).
+x-auth-env: &auth-env
+  NODE_ENV: production
+  HOST: 0.0.0.0
+  PORT: "3100"
+  TRUSTED_PROXIES: 172.29.10.10
+  MAIL_DELIVERY: sandbox
+  # Todo el tráfico de staging llega desde la misma IP (el gateway de Docker): límites altos por IP.
+  LOGIN_IP_LIMIT: "100000"
+  SIGNUP_IP_LIMIT: "100000"
+  SIGNUP_VERIFY_IP_LIMIT: "100000"
+  # RECOVERY_IP_LIMIT (recuperación de contraseña) se suma al mergear AUT-29: hoy no existe en la config.
+  REQUEST_LIMIT_PER_MIN: "100000"
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs:
+    - /tmp
+  init: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  db:
+    image: postgres:18.4-alpine
+    environment:
+      POSTGRES_USER: nexo_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?corré pnpm staging:up (genera .env.staging)}
+      POSTGRES_DB: nexo_auth
+      NEXO_AUTH_OWNER_PASSWORD: ${NEXO_AUTH_OWNER_PASSWORD:?}
+      NEXO_AUTH_APP_PASSWORD: ${NEXO_AUTH_APP_PASSWORD:?}
+    volumes:
+      - nexo_staging_pgdata:/var/lib/postgresql
+      - ./initdb.sh:/docker-entrypoint-initdb.d/10-nexo.sh:ro
+      - ../db:/opt/nexo-db:ro
+    ports:
+      # Solo para el seed y los backups desde el host.
+      - "127.0.0.1:5439:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexo_admin -d nexo_auth"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [edge]
+
+  mail:
+    image: axllent/mailpit:v1.34.0
+    ports:
+      - "127.0.0.1:8026:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    networks: [edge]
+
+  migrate:
+    image: nexo-auth-service:${AUTH_TAG:-local}
+    command:
+      - node
+      - node_modules/node-pg-migrate/bin/node-pg-migrate.js
+      - up
+      - --migrations-dir
+      - migrations
+      - --migration-file-language
+      - sql
+      - --database-url-var
+      - MIGRATIONS_DATABASE_URL
+    # Config del servicio + SOLO aquí la credencial del dueño del esquema (MIGRATIONS_DATABASE_URL).
+    env_file:
+      - .env.auth
+      - .env.migrate
+    environment: *auth-env
+    restart: "no"
+    <<: *hardening
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [edge]
+
+  setup:
+    image: nexo-auth-service:${AUTH_TAG:-local}
+    command: ["node", "src/cli/account-setup.ts"]
+    env_file: .env.auth
+    environment: *auth-env
+    restart: "no"
+    <<: *hardening
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [edge]
+
+  auth:
+    image: nexo-auth-service:${AUTH_TAG:-local}
+    env_file: .env.auth
+    environment: *auth-env
+    <<: *hardening
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      setup:
+        condition: service_completed_successfully
+      mail:
+        condition: service_healthy
+    networks: [edge]
+
+  portal:
+    image: nexo-auth-portal:${PORTAL_TAG:-local}
+    environment:
+      HOST: 0.0.0.0
+    <<: *hardening
+    networks: [edge]
+
+  caddy:
+    image: caddy:2.11.9
+    environment:
+      PUBLIC_HOST: auth.localhost
+      HTTPS_PORT: "8443"
+      CADDY_TLS: internal
+      HSTS_MAX_AGE: "0"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - nexo_staging_caddy_data:/data
+      - nexo_staging_caddy_config:/config
+    ports:
+      - "127.0.0.1:8443:8443"
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    depends_on:
+      auth:
+        condition: service_healthy
+      portal:
+        condition: service_healthy
+    networks:
+      edge:
+        ipv4_address: 172.29.10.10
+
+volumes:
+  nexo_staging_pgdata:
+  nexo_staging_caddy_data:
+  nexo_staging_caddy_config:

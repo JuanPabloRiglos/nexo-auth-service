@@ -40,8 +40,8 @@ it('AUT-15-AC1: valida defaults y configuración de los frenos de registro', () 
   );
 });
 
-it('AUT-17-AC4: OIDC_LOGOUT_UI ausente -> library (default)', () => {
-  expect(loadConfig({ ...BASE_ENV })).toMatchObject({ ok: true, config: { oidc: { logoutUi: 'library' } } });
+it('AUT-17-AC4 / AUT-30-AC8: OIDC_LOGOUT_UI ausente -> portal (default desde AUT-30 D12)', () => {
+  expect(loadConfig({ ...BASE_ENV })).toMatchObject({ ok: true, config: { oidc: { logoutUi: 'portal' } } });
 });
 
 it('AUT-17-AC4: OIDC_LOGOUT_UI con un valor inválido falla nombrando el campo, sin el valor', () => {
@@ -53,9 +53,9 @@ it('AUT-17-AC4: OIDC_LOGOUT_UI con un valor inválido falla nombrando el campo, 
   expect(loadConfig({ ...BASE_ENV, OIDC_LOGOUT_UI: 'library' })).toMatchObject({ ok: true });
 });
 
-it('AUT-20-AC8: OIDC_LOGOUT_UI=portal es válido y no cambia el default', () => {
+it('AUT-20-AC8: OIDC_LOGOUT_UI=portal es válido y library sigue disponible', () => {
   expect(loadConfig({ ...BASE_ENV, OIDC_LOGOUT_UI: 'portal' })).toMatchObject({ ok: true, config: { oidc: { logoutUi: 'portal' } } });
-  expect(loadConfig({ ...BASE_ENV })).toMatchObject({ ok: true, config: { oidc: { logoutUi: 'library' } } });
+  expect(loadConfig({ ...BASE_ENV, OIDC_LOGOUT_UI: 'library' })).toMatchObject({ ok: true, config: { oidc: { logoutUi: 'library' } } });
 });
 
 it('AUT-23-D1: ACCOUNT_CLIENT_ID default nexo-cuenta, acepta ^[a-z0-9-]{3,64}$ y rechaza el resto sin el valor', () => {
@@ -110,7 +110,7 @@ describe('loadConfig', () => {
   });
 
   it('AUT-1-AC2: password con percent-encoding inválido en production no tira y no filtra', () => {
-    const run = () => failed({ ...VALID, NODE_ENV: 'production', DATABASE_URL: 'postgres://u:S3CRET-MARK%zz@h/db', OIDC_ISSUER: 'https://auth.localhost/oidc' });
+    const run = () => failed({ ...VALID, NODE_ENV: 'production', MAIL_DELIVERY: 'sandbox', DATABASE_URL: 'postgres://u:S3CRET-MARK%zz@h/db', OIDC_ISSUER: 'https://auth.localhost/oidc' });
     expect(run).not.toThrow();
     const errors = run();
     expect(errors).toEqual([{ path: '/DATABASE_URL', reason: 'must be a postgres URL' }]);
@@ -129,7 +129,7 @@ describe('loadConfig', () => {
   });
 
   it('AUT-1-AC2: la credencial de .env.example se rechaza con NODE_ENV=production', () => {
-    const errors = failed({ ...VALID, NODE_ENV: 'production', DATABASE_URL: exampleDatabaseUrl(), OIDC_ISSUER: 'https://auth.localhost/oidc' });
+    const errors = failed({ ...VALID, NODE_ENV: 'production', MAIL_DELIVERY: 'sandbox', DATABASE_URL: exampleDatabaseUrl(), OIDC_ISSUER: 'https://auth.localhost/oidc' });
     expect(errors.map((e) => e.path)).toContain('/DATABASE_URL');
     // Con otro entorno, la misma URL es válida.
     expect(loadConfig({ ...VALID, NODE_ENV: 'development', DATABASE_URL: exampleDatabaseUrl() }).ok).toBe(true);
@@ -154,7 +154,7 @@ describe('loadConfig', () => {
       login: { emailLimit: 5, ipLimit: 30, windowS: 900 },
       hash: { concurrency: 3, queue: 16 },
       requestLimitPerMin: 300,
-      mail: { smtpUrl: VALID.MAIL_SMTP_URL, from: VALID.MAIL_FROM },
+      mail: { smtpUrl: VALID.MAIL_SMTP_URL, from: VALID.MAIL_FROM, delivery: 'sandbox', allowedRecipients: [], timeoutMs: 5000 },
       signupCodeKey: VALID.SIGNUP_CODE_KEY,
       signup: { ipLimit: 20, emailLimit: 3, verifyIpLimit: 30, verifyEmailLimit: 10, windowS: 900 },
       account: { writeLimit: 60, writeWindowS: 900, appCreateLimit: 10, appCreateWindowS: 86400 },
@@ -298,7 +298,7 @@ describe('AUT-13 exposición y proxies confiables', () => {
 
   it('AUT-13-AC1: exposure se calcula también con NODE_ENV=production y HOST loopback', () => {
     const prod = loadConfig({
-      ...VALID, NODE_ENV: 'production', OIDC_ISSUER: exposed.OIDC_ISSUER,
+      ...VALID, NODE_ENV: 'production', MAIL_DELIVERY: 'sandbox', OIDC_ISSUER: exposed.OIDC_ISSUER,
       DATABASE_URL: 'postgres://u:otra-clave@127.0.0.1:5437/db',
     });
     expect(prod).toMatchObject({ ok: true, config: { exposure: 'proxied' } });
@@ -312,5 +312,76 @@ describe('AUT-13 exposición y proxies confiables', () => {
     expect(result.config.trustedProxies('::1')).toBe(true);
     expect(result.config.trustedProxies('192.0.2.1')).toBe(false);
     for (const host of ['127.0.0.1', '::1', 'localhost']) expect(loadConfig({ ...VALID, HOST: host }).ok).toBe(true);
+  });
+});
+
+describe('AUT-30: correo (MAIL_DELIVERY, MAIL_ALLOWED_RECIPIENTS, MAIL_TIMEOUT_MS)', () => {
+  const LIVE_PROD = {
+    ...BASE_ENV, NODE_ENV: 'production', MAIL_DELIVERY: 'live',
+    DATABASE_URL: 'postgres://u:otra-clave@127.0.0.1:5437/db', OIDC_ISSUER: 'https://auth.localhost/oidc',
+    MAIL_SMTP_URL: 'smtps://usr:clave@mail.ejemplo.com:465', MAIL_FROM: 'NEXO <no-reply@nexo.com.ar>',
+  } as Record<string, string>;
+  const paths = (env: Record<string, string | undefined>) => failed(env).map((e) => e.path);
+
+  it('AUT-30-AC2: con NODE_ENV=production y sin MAIL_DELIVERY falla nombrando /MAIL_DELIVERY', () => {
+    const { MAIL_DELIVERY: _omitted, ...env } = LIVE_PROD;
+    expect(failed(env)).toEqual([{ path: '/MAIL_DELIVERY', reason: 'is required when NODE_ENV is production' }]);
+  });
+
+  it('AUT-30-AC5: fuera de producción MAIL_DELIVERY default sandbox, MAIL_TIMEOUT_MS 5000 y lista vacía', () => {
+    expect(loadConfig({ ...BASE_ENV })).toMatchObject({ ok: true, config: { mail: { delivery: 'sandbox', allowedRecipients: [], timeoutMs: 5000 } } });
+  });
+
+  it('AUT-30-AC5: MAIL_DELIVERY inválido se rechaza sin el valor', () => {
+    const errors = failed({ ...BASE_ENV, MAIL_DELIVERY: 'valor-raro-xyz' });
+    expect(errors.map((e) => e.path)).toContain('/MAIL_DELIVERY');
+    expect(JSON.stringify(errors)).not.toContain('valor-raro-xyz');
+  });
+
+  it('AUT-30-AC5: live con NODE_ENV=development -> error en /MAIL_DELIVERY', () => {
+    expect(paths({ ...LIVE_PROD, NODE_ENV: 'development' })).toContain('/MAIL_DELIVERY');
+  });
+
+  it('AUT-30-AC5: live válido (smtps con credenciales y MAIL_FROM real) -> ok', () => {
+    expect(loadConfig(LIVE_PROD)).toMatchObject({ ok: true, config: { mail: { delivery: 'live' } } });
+    // smtp: con STARTTLS obligatorio también vale.
+    expect(loadConfig({ ...LIVE_PROD, MAIL_SMTP_URL: 'smtp://usr:clave@mail.ejemplo.com:587' }).ok).toBe(true);
+    // El usuario y la clave se aceptan con percent-encoding válido.
+    expect(loadConfig({ ...LIVE_PROD, MAIL_SMTP_URL: 'smtps://usr%40ejemplo.com:p%40ss@mail.ejemplo.com:465' }).ok).toBe(true);
+  });
+
+  it('AUT-30-AC5: live rechaza loopback, sin credenciales, %zz, query y MAIL_FROM reservado, nombrando el campo y sin el valor', () => {
+    const smtp = (url: string) => ({ ...LIVE_PROD, MAIL_SMTP_URL: url });
+    const bad = [
+      'smtp://127.0.0.1:1025', 'smtps://u:p@localhost:465', 'smtps://u:p@[::1]:465', 'smtps://u:p@mail.localhost:465',
+      'smtps://mail.ejemplo.com:465', 'smtps://usr@mail.ejemplo.com:465', 'smtps://:clave@mail.ejemplo.com:465',
+      'smtps://usr:S3CRET-MARK%zz@mail.ejemplo.com:465',
+      'smtps://usr:S3CRET-MARK@mail.ejemplo.com:465?ignoreTLS=true', 'smtps://usr:S3CRET-MARK@mail.ejemplo.com:465/#f',
+    ];
+    for (const url of bad) {
+      const errors = failed(smtp(url));
+      expect(errors.map((e) => e.path), url).toEqual(['/MAIL_SMTP_URL']);
+      expect(JSON.stringify(errors)).not.toContain('S3CRET-MARK');
+    }
+    for (const from of ['NEXO <no-reply@nexo.localhost>', 'a@x.test', 'a@x.example', 'a@x.invalid', 'a@example.com', 'a@mail.example.org', 'NEXO <a@example.net>']) {
+      expect(paths({ ...LIVE_PROD, MAIL_FROM: from }), from).toEqual(['/MAIL_FROM']);
+    }
+  });
+
+  it('AUT-30-AC5: MAIL_ALLOWED_RECIPIENTS con live -> error; en sandbox se normaliza y valida', () => {
+    expect(paths({ ...LIVE_PROD, MAIL_ALLOWED_RECIPIENTS: 'bea@empresa.com' })).toEqual(['/MAIL_ALLOWED_RECIPIENTS']);
+    expect(loadConfig({ ...BASE_ENV, MAIL_ALLOWED_RECIPIENTS: ' Bea@Empresa.com , @Equipo.com ' })).toMatchObject({
+      ok: true, config: { mail: { allowedRecipients: ['bea@empresa.com', '@equipo.com'] } },
+    });
+    for (const bad of ['sin-arroba', 'a@', '@', 'a@b@c.com', 'a b@c.com', '@a,,@b.com', '@com', 'a@com', '@.com', '@equipo.']) {
+      expect(paths({ ...BASE_ENV, MAIL_ALLOWED_RECIPIENTS: bad }), bad).toEqual(['/MAIL_ALLOWED_RECIPIENTS']);
+    }
+    expect(loadConfig({ ...BASE_ENV, MAIL_ALLOWED_RECIPIENTS: '' })).toMatchObject({ ok: true, config: { mail: { allowedRecipients: [] } } });
+  });
+
+  it('AUT-30-AC5: MAIL_TIMEOUT_MS entero entre 1000 y 30000', () => {
+    expect(loadConfig({ ...BASE_ENV, MAIL_TIMEOUT_MS: '1000' })).toMatchObject({ ok: true, config: { mail: { timeoutMs: 1000 } } });
+    expect(loadConfig({ ...BASE_ENV, MAIL_TIMEOUT_MS: '30000' }).ok).toBe(true);
+    for (const bad of ['999', '30001', 'abc', '']) expect(paths({ ...BASE_ENV, MAIL_TIMEOUT_MS: bad }), bad).toEqual(['/MAIL_TIMEOUT_MS']);
   });
 });

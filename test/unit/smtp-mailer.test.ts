@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 
-import { createMailTransport, createSmtpMailer } from '../../src/mail/smtp-mailer.ts';
+import { buildSmtpTransportOptions, createMailTransport, createSmtpMailer } from '../../src/mail/smtp-mailer.ts';
 
 describe('createSmtpMailer', () => {
   it('AUT-14-AC3: arma el mensaje con from de config y to/subject/text sin loguear nada', async () => {
@@ -58,5 +58,28 @@ describe('createSmtpMailer', () => {
       expect(to[0]?.name).toBe('');
       expect(to[0]?.address).not.toBe('victima@x.com');
     }
+  });
+});
+
+describe('buildSmtpTransportOptions (AUT-30 D7)', () => {
+  const TIMEOUT = 7000;
+
+  it('AUT-30-AC5: smtps -> secure true, TLS >= 1.2 y los tres timeouts', () => {
+    const options = buildSmtpTransportOptions({ url: 'smtps://usr:p%40ss@mail.ejemplo.com:465', delivery: 'live', timeoutMs: TIMEOUT });
+    expect(options).toMatchObject({
+      host: 'mail.ejemplo.com', port: 465, secure: true, requireTLS: false,
+      auth: { user: 'usr', pass: 'p@ss' },
+      tls: { minVersion: 'TLSv1.2' },
+      connectionTimeout: TIMEOUT, greetingTimeout: TIMEOUT, socketTimeout: TIMEOUT,
+    });
+    expect(options.tls).not.toHaveProperty('rejectUnauthorized');
+  });
+
+  it('AUT-30-AC5: smtp en live -> requireTLS true; en sandbox -> false', () => {
+    const live = buildSmtpTransportOptions({ url: 'smtp://u:p@mail.ejemplo.com:587', delivery: 'live', timeoutMs: TIMEOUT });
+    expect(live).toMatchObject({ secure: false, requireTLS: true, port: 587, tls: { minVersion: 'TLSv1.2' } });
+    const sandbox = buildSmtpTransportOptions({ url: 'smtp://mail:1025', delivery: 'sandbox', timeoutMs: TIMEOUT });
+    expect(sandbox).toMatchObject({ host: 'mail', port: 1025, secure: false, requireTLS: false, connectionTimeout: TIMEOUT });
+    expect(sandbox.auth).toBeUndefined();
   });
 });

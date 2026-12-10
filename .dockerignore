@@ -1,0 +1,13 @@
+# Nada de secretos ni de tests entra al contexto del build (AUT-30 D2).
+.git
+node_modules
+.env
+.env.*
+test/
+docs/
+spikes/
+ops/
+coverage/
+test-results/
+*.md
+.vitest/

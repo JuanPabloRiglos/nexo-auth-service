@@ -392,3 +392,27 @@ describe('AUT-20 modo library', () => {
     expect(post.status).toBe(404);
   });
 });
+
+describe('AUT-30 logout por defecto', () => {
+  let stack: Stack;
+  beforeAll(async () => {
+    // Sin OIDC_LOGOUT_UI en el entorno: el default es `portal` (D12).
+    stack = await startStack({ env: { OIDC_LOGOUT_UI: undefined } });
+  });
+  afterAll(async () => {
+    await stack?.close();
+  });
+
+  it('AUT-30-AC8: sin OIDC_LOGOUT_UI, /oidc/session/end redirige a /salir y GET /v1/portal/logout responde (no 404)', async () => {
+    const browser = new Browser();
+    const flow = await runAuthorization(stack, browser);
+    const tokens = await tokenRequest(stack, {
+      grant_type: 'authorization_code', code: flow.code!, redirect_uri: REDIRECT_URI, code_verifier: flow.verifier,
+    });
+    const q = new URLSearchParams({ id_token_hint: tokens.json.id_token, post_logout_redirect_uri: BACK });
+    const res = await browser.request(`${stack.issuer}/session/end?${q.toString()}`);
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toBe('/salir');
+    expect((await browser.request(`${stack.baseUrl}/v1/portal/logout`)).status).not.toBe(404);
+  });
+});

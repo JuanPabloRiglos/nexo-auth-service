@@ -10,12 +10,13 @@ export const MIGRATIONS_DIR = fileURLToPath(new URL('../../migrations', import.m
 
 export type EphemeralDb = {
   url: string;
+  name: string;
   migrate: (direction: 'up' | 'down', count?: number) => Promise<void>;
   drop: () => Promise<void>;
 };
 
-// Crea una base efímera (nombre aleatorio) y la migra hacia arriba con las migraciones reales.
-export const createMigratedDb = async (): Promise<EphemeralDb> => {
+// Crea una base efímera (nombre aleatorio) SIN migrar (AUT-30: readyz sobre un esquema atrasado, grants).
+export const createEmptyDb = async (): Promise<EphemeralDb> => {
   const name = `auth_test_${randomBytes(6).toString('hex')}`;
   const url = withDatabase(testDatabaseUrl(), name);
   const admin = new pg.Client({ connectionString: withDatabase(testDatabaseUrl(), 'postgres') });
@@ -56,13 +57,18 @@ export const createMigratedDb = async (): Promise<EphemeralDb> => {
     }
   };
 
+  return { url, name, migrate, drop };
+};
+
+// Crea una base efímera y la migra hacia arriba con las migraciones reales.
+export const createMigratedDb = async (): Promise<EphemeralDb> => {
+  const db = await createEmptyDb();
   // Si la migración falla ya existe la base: se borra acá, porque quien llama no recibe el handle.
   try {
-    await migrate('up');
+    await db.migrate('up');
   } catch (err) {
-    await drop().catch(() => undefined);
+    await db.drop().catch(() => undefined);
     throw err;
   }
-
-  return { url, migrate, drop };
+  return db;
 };

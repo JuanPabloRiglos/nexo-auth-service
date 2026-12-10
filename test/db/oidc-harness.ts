@@ -48,7 +48,8 @@ export type StackOptions = {
   hooks?: OidcTestHooks;
   clientSecretPlaceholder?: string;
   // Variables extra de la config (límites de AUT-8); por defecto rigen los defaults.
-  env?: Record<string, string>;
+  // Un valor `undefined` saca la variable del entorno (probar defaults).
+  env?: Record<string, string | undefined>;
 };
 
 // Base efímera migrada + seed real + app en 127.0.0.1:<puerto libre>. Sin Portal real.
@@ -56,7 +57,7 @@ export const startStack = async (options: StackOptions = {}): Promise<Stack> => 
   const ephemeral: EphemeralDb = await createMigratedDb();
   const port = await freePort();
   const keys = generateDevKeys();
-  const env: Record<string, string> = {
+  const env: Record<string, string | undefined> = {
     NODE_ENV: 'test',
     DATABASE_URL: ephemeral.url,
     HOST: '127.0.0.1',
@@ -74,6 +75,7 @@ export const startStack = async (options: StackOptions = {}): Promise<Stack> => 
     SIGNUP_CODE_KEY: keys.signupCodeKey,
     ...(options.env ?? {}),
   };
+  for (const [key, value] of Object.entries(env)) if (value === undefined) delete env[key];
   const result = loadConfig(env);
   if (!result.ok) throw new Error(`config de test inválida: ${JSON.stringify(result.errors)}`);
 
@@ -128,7 +130,7 @@ export const startStack = async (options: StackOptions = {}): Promise<Stack> => 
     mailer,
     jwks: JSON.parse(keys.jwks) as { keys: Record<string, unknown>[] },
     config: result.config,
-    env,
+    env: env as Record<string, string>,
     close: async () => {
       await app.close();
       await db.end();
