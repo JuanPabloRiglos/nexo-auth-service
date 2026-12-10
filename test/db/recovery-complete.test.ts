@@ -6,7 +6,7 @@ import { ensureAccountClient } from '../../src/account/account-client.ts';
 import { HashCapacityError } from '../../src/identity/hash-limiter.ts';
 import * as passwordModule from '../../src/identity/password.ts';
 import { verifyPassword } from '../../src/identity/password.ts';
-import { suspendUser } from '../../src/identity/user-status.ts';
+import { reactivateUser, suspendUser } from '../../src/identity/user-status.ts';
 import {
   authorizeUrl, Browser, createUser, exchangeCode, pkcePair, postLogin, REDIRECT_URI, runAuthorization,
   startInteraction, tokenRequest, type Stack,
@@ -161,7 +161,7 @@ describe('Check y cambio de la contraseña por recuperación (AUT-29 D6 a D8)', 
     await suspendUser(app.db, { userId, now: new Date(), requestId: 'req_test' });
     expect((await completeRecovery(app, third, 'una-quinta-clave-distinta')).status).toBe(400);
     expect(await secretHash(app, userId)).toBe(before);
-    expect((await rows(app, "SELECT metadata FROM audit_events WHERE action = 'auth.recovery.failed' ORDER BY id DESC LIMIT 1"))[0].metadata).toEqual({ reason: 'suspended' });
+    expect((await rows(app, "SELECT metadata FROM audit_events WHERE action = 'auth.recovery.failed' ORDER BY id DESC LIMIT 1"))[0].metadata).toEqual({ reason: 'invalidated' }); // la suspensión invalida el link vivo (ajuste post-revisión)
 
     // Mal formado: 400 VALIDATION_FAILED sin tocar la base (ni freno ni auditoría).
     await app.db.query('TRUNCATE login_throttle, audit_events');
@@ -213,6 +213,20 @@ describe('Check y cambio de la contraseña por recuperación (AUT-29 D6 a D8)', 
     }
     expect(await secretHash(app, userId)).toBe(before);
     expect((await rows(app, 'SELECT consumed_at FROM password_recovery_tokens'))[0].consumed_at).toBeNull();
+  });
+
+  it('AUT-29-AC7: suspender con un link vivo y reactivar no lo revive (RECOVERY_TOKEN_INVALID)', async () => {
+    const app = stack();
+    const userId = await createUser(app, { email: EMAIL, password: PASSWORD });
+    const token = await requestToken(app, mailer, EMAIL);
+    expect((await checkToken(app, token)).status).toBe(200);
+    await suspendUser(app.db, { userId, now: new Date(), requestId: 'req_test' });
+    await reactivateUser(app.db, { userId, now: new Date(), requestId: 'req_test' });
+    const check = await checkToken(app, token);
+    expect(check.status).toBe(400);
+    expect(check.body.error.code).toBe('RECOVERY_TOKEN_INVALID');
+    expect((await completeRecovery(app, token, NEW_PASSWORD)).status).toBe(400);
+    expect((await rows(app, 'SELECT invalidated_at FROM password_recovery_tokens'))[0].invalidated_at).not.toBeNull();
   });
 
   it('AUT-29-AC8: la política y la cola de hashes llena no consumen el token y un complete válido posterior da 204', async () => {

@@ -10,7 +10,7 @@ export type GatedMailer = FakeMailer & {
   closeGate: () => void;
   openGate: () => void;
   // Los próximos `n` envíos rechazan (después de pasar la compuerta).
-  failNext: (n?: number) => void;
+  failNext: (n?: number, error?: Error) => void;
   // Cantidad de `send` empezados (con la compuerta cerrada no terminan, pero cuentan).
   started: () => number;
 };
@@ -20,6 +20,7 @@ export const createGatedMailer = (): GatedMailer => {
   let gate: Promise<void> | undefined;
   let open: () => void = () => undefined;
   let failures = 0;
+  let failure: Error = new Error('smtp down');
   let started = 0;
   return {
     sent,
@@ -28,7 +29,7 @@ export const createGatedMailer = (): GatedMailer => {
       if (gate) await gate;
       if (failures > 0) {
         failures--;
-        throw new Error('smtp down');
+        throw failure;
       }
       sent.push(message);
     },
@@ -44,8 +45,9 @@ export const createGatedMailer = (): GatedMailer => {
       open();
       gate = undefined;
     },
-    failNext(n = 1) {
+    failNext(n = 1, error = new Error('smtp down')) {
       failures = n;
+      failure = error;
     },
     started: () => started,
   };
@@ -62,7 +64,7 @@ export const recoverySuite = (options: StackOptions = {}) => {
     vi.useRealTimers();
     mailer.openGate();
     // Los envíos diferidos terminan antes de limpiar (si no, un DELETE tardío pisaría el test siguiente).
-    await vi.waitFor(() => undefined);
+    await stack.app.drainRecoveryMail();
     await stack.db.query(
       'TRUNCATE password_recovery_tokens, signup_challenges, login_throttle, audit_events, oidc_payloads, sso_sessions',
     );

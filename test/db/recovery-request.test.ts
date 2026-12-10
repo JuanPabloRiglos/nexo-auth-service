@@ -179,7 +179,25 @@ describe('Pedir el link de recuperación (AUT-29 D2 a D5)', () => {
     expect((await checkToken(app, tokenFromMail(mailer, ANA))).status).toBe(200);
     const failedLog = app.logs.lines().find((line) => line.msg === 'recovery.mail_failed');
     expect(JSON.stringify(failedLog)).not.toContain(ANA);
+    expect(failedLog?.mailError).toEqual({});
     expectNoSecrets(app, [ANA, tokenFromMail(mailer, ANA)]);
+  });
+});
+
+describe('Clasificación del fallo de envío (AUT-29 ajuste post-revisión)', () => {
+  const { stack, mailer } = recoverySuite({ env: HIGH });
+
+  it('AUT-29-D4: recovery.mail_failed loguea solo errCode (error.code) y responseCode, nunca el mensaje', async () => {
+    const app = stack();
+    await createUser(app, { email: ANA, password: PASSWORD });
+    mailer.failNext(1, Object.assign(new Error(`rechazó ${ANA} en smtp://usuario:clave@host`), { code: 'EENVELOPE', responseCode: 550 }));
+    expect((await requestLink(app, ANA)).status).toBe(202);
+    await vi.waitFor(() => expect(app.logs.lines().some((line) => line.msg === 'recovery.mail_failed')).toBe(true));
+    const line = app.logs.lines().find((l) => l.msg === 'recovery.mail_failed');
+    expect(line?.mailError).toEqual({ errCode: 'EENVELOPE', responseCode: 550 });
+    const logs = app.logs.raw().join(' ');
+    expect(logs).not.toContain(ANA);
+    expect(logs).not.toContain('usuario:clave');
   });
 });
 
