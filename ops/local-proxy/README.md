@@ -91,5 +91,6 @@ El BFF de Node (Brújula) también tiene que confiar en esta CA, y Node en Windo
 
 ## Fuera de alcance
 
-Cookies reales, `trustProxy` de Fastify, issuer y origen público de Auth (van con el montaje de OIDC, HU-02/AUT-6, que debe usar
-`trustProxy` limitado a loopback y `provider.proxy = true`), el archivo `hosts` y cualquier cambio en Brújula (BRU-25).
+Cookies reales, issuer y origen público de Auth, el archivo `hosts` y cualquier cambio en Brújula (BRU-25). `trustProxy` de
+Fastify ya no es una lista fija de loopback: desde AUT-13 sale de `TRUSTED_PROXIES` (default `127.0.0.1,::1`, que es este proxy local;
+ver AUTH-013) y `provider.proxy = true` queda detrás del guard de proxy.

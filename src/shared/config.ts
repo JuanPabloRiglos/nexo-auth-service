@@ -1,5 +1,9 @@
+import { isIP } from 'node:net';
+
 import { Ajv } from 'ajv';
 import { Type } from 'typebox';
+
+import { parseTrustedProxies, type IsTrusted } from '../security/trusted-proxies.ts';
 
 // Un error de config nombra el campo (path) y el motivo, NUNCA el valor: DATABASE_URL trae
 // credenciales y estos errores terminan en stderr.
@@ -10,6 +14,10 @@ export type Env = Record<string, string | undefined>;
 export type AuthConfig = Readonly<{
   nodeEnv: 'development' | 'test' | 'production';
   host: string;
+  // AUTH-013 d3: `proxied` si `HOST` no es loopback o `NODE_ENV=production`.
+  exposure: 'loopback' | 'proxied';
+  // AUTH-013 d2: la regla parseada de `TRUSTED_PROXIES` (la única fuente de verdad de "proxy confiable").
+  trustedProxies: IsTrusted;
   port: number;
   logLevel: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
   databaseUrl: string;
@@ -62,6 +70,7 @@ const EnvSchema = Type.Object({
   NODE_ENV: Type.Enum(['development', 'test', 'production']),
   DATABASE_URL: Type.String({ minLength: 1 }),
   HOST: Type.Optional(Type.String({ minLength: 1, default: '127.0.0.1' })),
+  TRUSTED_PROXIES: Type.Optional(Type.String({ minLength: 1 })),
   PORT: Type.Optional(Type.String({ pattern: INT, default: '3100' })),
   LOG_LEVEL: Type.Optional(
     Type.Enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'], { default: 'info' }),
@@ -126,10 +135,16 @@ const checkDatabaseUrl = (value: string, nodeEnv: string | undefined): string | 
 };
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '[::1]', 'localhost']);
-const BIND_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
+const LOOPBACK_BINDS = new Set(['127.0.0.1', '::1', 'localhost']);
+const DEFAULT_TRUSTED_PROXIES = '127.0.0.1,::1';
 
-// T10: https siempre, salvo http a loopback fuera de producción; path /oidc, sin query ni fragment.
-const checkIssuer = (value: string, nodeEnv: string | undefined): string | undefined => {
+// T10: https siempre, salvo http a loopback fuera de producción y fuera del modo expuesto (AUTH-013 d3);
+// path /oidc, sin query ni fragment.
+const checkIssuer = (
+  value: string,
+  nodeEnv: string | undefined,
+  exposure: 'loopback' | 'proxied',
+): string | undefined => {
   let url: URL;
   try {
     url = new URL(value);
@@ -138,6 +153,7 @@ const checkIssuer = (value: string, nodeEnv: string | undefined): string | undef
   }
   if (url.protocol === 'http:') {
     if (nodeEnv === 'production') return 'must use https in production';
+    if (exposure === 'proxied') return 'must use https when exposed';
     if (!LOOPBACK_HOSTS.has(url.hostname)) return 'must use https unless the host is loopback';
   } else if (url.protocol !== 'https:') {
     return 'must use https';
@@ -275,14 +291,30 @@ export const loadConfig = (env: Env): LoadConfigResult => {
     appCreateWindowS: positive('APP_CREATE_WINDOW_S'),
   });
 
+  // AUTH-013 d3: `HOST` es una IP literal (incluidas 0.0.0.0 y ::) o `localhost`; un nombre de host no.
   const host = input.HOST;
-  if (host !== undefined && host !== '' && !BIND_HOSTS.has(host)) {
-    // Koa con `proxy = true` confía en X-Forwarded-* de cualquier peer (T10): solo loopback hasta AUT-13.
-    errors.push({ path: '/HOST', reason: 'must be 127.0.0.1, ::1 or localhost (trusted proxy mode of the OIDC provider)' });
+  const hostValid = host === undefined || host === '' || isIP(host) !== 0 || host === 'localhost';
+  if (!hostValid) errors.push({ path: '/HOST', reason: 'must be an IP address or localhost' });
+  const loopbackHost = host === undefined || host === '' || LOOPBACK_BINDS.has(host);
+  const exposure: 'loopback' | 'proxied' = loopbackHost && input.NODE_ENV !== 'production' ? 'loopback' : 'proxied';
+
+  // AUTH-013 d2/d3: lista de proxies confiables; obligatoria a mano si `HOST` no es loopback.
+  let trustedProxies: IsTrusted = () => false;
+  if (input.TRUSTED_PROXIES !== undefined) {
+    if (input.TRUSTED_PROXIES !== '') {
+      const parsed = parseTrustedProxies(input.TRUSTED_PROXIES);
+      if ('error' in parsed) errors.push({ path: '/TRUSTED_PROXIES', reason: parsed.error });
+      else trustedProxies = parsed.matcher;
+    }
+  } else if (hostValid && !loopbackHost) {
+    errors.push({ path: '/TRUSTED_PROXIES', reason: 'required when HOST is not loopback' });
+  } else {
+    const parsed = parseTrustedProxies(DEFAULT_TRUSTED_PROXIES);
+    if ('matcher' in parsed) trustedProxies = parsed.matcher;
   }
 
   if (input.OIDC_ISSUER) {
-    const reason = checkIssuer(input.OIDC_ISSUER, input.NODE_ENV);
+    const reason = checkIssuer(input.OIDC_ISSUER, input.NODE_ENV, exposure);
     if (reason) errors.push({ path: '/OIDC_ISSUER', reason });
   }
   let jwks: { keys: Record<string, unknown>[] } = { keys: [] };
@@ -317,6 +349,8 @@ export const loadConfig = (env: Env): LoadConfigResult => {
     config: Object.freeze({
       nodeEnv: input.NODE_ENV as AuthConfig['nodeEnv'],
       host: input.HOST as string,
+      exposure,
+      trustedProxies,
       port,
       logLevel: input.LOG_LEVEL as AuthConfig['logLevel'],
       databaseUrl: input.DATABASE_URL as string,
