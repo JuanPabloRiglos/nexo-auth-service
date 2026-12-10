@@ -8,6 +8,7 @@ import { describeDbError } from '../shared/db.ts';
 export const CLEANUP_TABLES = [
   'oidc_payloads',
   'signup_challenges',
+  'password_recovery_tokens',
   'login_throttle',
   'sso_sessions',
   'audit_events',
@@ -35,6 +36,8 @@ const GRACE = "interval '1 day'";
 const WHERE: Record<CleanupTable, string> = {
   oidc_payloads: `expires_at < $1::timestamptz - ${GRACE}`,
   signup_challenges: `expires_at < $1::timestamptz - ${GRACE}`,
+  // AUT-29: un token vivo (sin consumir ni invalidar) vence por `expires_at`; con el día de gracia nunca se borra uno vigente.
+  password_recovery_tokens: `expires_at < $1::timestamptz - ${GRACE}`,
   login_throttle: 'tat < $1::timestamptz',
   sso_sessions: "coalesce(revoked_at, absolute_expires_at) < $1::timestamptz - interval '30 days'",
   audit_events: "occurred_at < $1::timestamptz - make_interval(days => $2::int)",

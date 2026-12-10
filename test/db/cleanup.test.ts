@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { runCleanup } from '../../src/ops/cleanup.ts';
-import { Browser, CLIENT_ID, exchangeCode, runAuthorization, startStack, tokenRequest, type Stack } from './oidc-harness.ts';
+import { Browser, CLIENT_ID, createUser, exchangeCode, runAuthorization, startStack, tokenRequest, type Stack } from './oidc-harness.ts';
 
 const DAY = 86_400_000;
 const NOW = new Date('2026-12-10T12:00:00.000Z');
@@ -17,7 +17,7 @@ describe('AUT-32 limpieza de filas vencidas (runCleanup)', () => {
     await stack?.close();
   });
   afterEach(async () => {
-    await stack.db.query('TRUNCATE oidc_payloads, sso_sessions, login_throttle, audit_events, signup_challenges');
+    await stack.db.query('TRUNCATE oidc_payloads, sso_sessions, login_throttle, audit_events, signup_challenges, password_recovery_tokens');
   });
 
   const limits = { auditRetentionDays: 90 };
@@ -54,6 +54,27 @@ describe('AUT-32 limpieza de filas vencidas (runCleanup)', () => {
     const result = await runCleanup(stack.db, NOW, limits);
     expect(result.counts.signup_challenges).toBe(1);
     expect(await names('signup_challenges', 'interaction_uid')).toEqual(['reciente']);
+  });
+
+  it('AUT-32-AC3: password_recovery_tokens vencidos hace 25 h se borran (vivos, consumidos o invalidados); hace 23 h y los vigentes no', async () => {
+    const insert = (name: string, expires: Date, end: 'consumed_at' | 'invalidated_at' | null = null, user = stack.userId) =>
+      stack.db.query(
+        `INSERT INTO password_recovery_tokens (user_id, token_hash, created_at, expires_at${end ? `, ${end}` : ''})
+         VALUES ($1, sha256($2::bytea), $3, $4${end ? ', $3' : ''})`,
+        [user, name, new Date(expires.getTime() - 3_600_000 * 2), expires],
+      );
+    // El índice único permite un solo token vivo por persona: el vencido vive en otra cuenta.
+    const other = await createUser(stack, { email: 'otra-limpieza@example.com', password: 'una-clave-de-prueba-larga' });
+    await insert('viejo-vivo', ago(25 * HOUR), null, other);
+    await insert('viejo-consumido', ago(26 * HOUR), 'consumed_at');
+    await insert('viejo-invalidado', ago(27 * HOUR), 'invalidated_at');
+    await insert('reciente', ago(23 * HOUR), 'consumed_at');
+    await insert('vigente', new Date(NOW.getTime() + HOUR));
+    const result = await runCleanup(stack.db, NOW, limits);
+    expect(result.counts.password_recovery_tokens).toBe(3);
+    expect(await count('password_recovery_tokens')).toBe(2);
+    expect(await count('password_recovery_tokens', "token_hash = sha256('vigente'::bytea)")).toBe(1);
+    expect(await count('password_recovery_tokens', "token_hash = sha256('reciente'::bytea)")).toBe(1);
   });
 
   it('AUT-32-AC3: login_throttle borra tat pasado y deja tat futuro', async () => {

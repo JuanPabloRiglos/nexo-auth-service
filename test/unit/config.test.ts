@@ -40,6 +40,22 @@ it('AUT-15-AC1: valida defaults y configuración de los frenos de registro', () 
   );
 });
 
+it('AUT-29-D9: frenos de la recuperación con defaults 3/1/3600 y 30/900, configurables, > 0 y con tope', () => {
+  expect(loadConfig({ ...BASE_ENV })).toMatchObject({ ok: true, config: { recovery: {
+    ipLimit: 3, emailLimit: 1, windowS: 3600, verifyIpLimit: 30, verifyWindowS: 900,
+  } } });
+  expect(loadConfig({ ...BASE_ENV, RECOVERY_EMAIL_LIMIT: '2', RECOVERY_WINDOW_S: '86400', RECOVERY_VERIFY_WINDOW_S: '60' }))
+    .toMatchObject({ ok: true, config: { recovery: { emailLimit: 2, windowS: 86400, verifyWindowS: 60 } } });
+  for (const name of ['RECOVERY_IP_LIMIT', 'RECOVERY_EMAIL_LIMIT', 'RECOVERY_WINDOW_S', 'RECOVERY_VERIFY_IP_LIMIT',
+    'RECOVERY_VERIFY_WINDOW_S']) {
+    expect(failed({ ...BASE_ENV, [name]: '0' })).toContainEqual(expect.objectContaining({ path: `/${name}` }));
+  }
+  expect(failed({ ...BASE_ENV, RECOVERY_WINDOW_S: '86401' })).toContainEqual(expect.objectContaining({ path: '/RECOVERY_WINDOW_S' }));
+  expect(failed({ ...BASE_ENV, RECOVERY_VERIFY_WINDOW_S: '901' })).toContainEqual(
+    expect.objectContaining({ path: '/RECOVERY_VERIFY_WINDOW_S' }),
+  );
+});
+
 it('AUT-17-AC4: OIDC_LOGOUT_UI ausente -> library (default)', () => {
   expect(loadConfig({ ...BASE_ENV })).toMatchObject({ ok: true, config: { oidc: { logoutUi: 'library' } } });
 });
@@ -142,6 +158,8 @@ describe('loadConfig', () => {
     expect(result.config).toEqual({
       nodeEnv: 'test',
       host: '127.0.0.1',
+      exposure: 'loopback',
+      trustedProxies: expect.any(Function),
       port: 3100,
       logLevel: 'info',
       databaseUrl: VALID.DATABASE_URL,
@@ -159,7 +177,9 @@ describe('loadConfig', () => {
       cleanupIntervalS: 3600,
       signup: { ipLimit: 20, emailLimit: 3, verifyIpLimit: 30, verifyEmailLimit: 10, windowS: 900 },
       account: { writeLimit: 60, writeWindowS: 900, appCreateLimit: 10, appCreateWindowS: 86400 },
+      recovery: { ipLimit: 3, emailLimit: 1, windowS: 3600, verifyIpLimit: 30, verifyWindowS: 900 },
     });
+    expect(Object.isFrozen(result.config.recovery)).toBe(true);
     expect(Object.isFrozen(result.config)).toBe(true);
     expect(Object.isFrozen(result.config.signup)).toBe(true);
     expect(Object.isFrozen(result.config.account)).toBe(true);
@@ -282,5 +302,64 @@ describe('loadConfig: PII_HASH_KEY, retención y limpieza (AUT-32)', () => {
     expect(loadConfig({ ...BASE_ENV })).toMatchObject({ ok: true, config: { cleanupIntervalS: 3600 } });
     expect(loadConfig({ ...BASE_ENV, CLEANUP_INTERVAL_S: '0' })).toMatchObject({ ok: true, config: { cleanupIntervalS: 0 } });
     expect(failed({ ...BASE_ENV, CLEANUP_INTERVAL_S: '86401' }).map((e) => e.path)).toContain('/CLEANUP_INTERVAL_S');
+  });
+});
+
+describe('AUT-13 exposición y proxies confiables', () => {
+  const exposed = { HOST: '0.0.0.0', TRUSTED_PROXIES: '172.29.10.10', OIDC_ISSUER: 'https://auth.localhost:8443/oidc' };
+  const pathsOf = (env: Record<string, string | undefined>) => failed(env).map((e) => e.path);
+
+  it('AUT-13-AC1: HOST no loopback sin TRUSTED_PROXIES falla en /TRUSTED_PROXIES (también HOST=::)', () => {
+    for (const host of ['0.0.0.0', '::', '192.168.1.10']) {
+      const errors = failed({ ...VALID, HOST: host, OIDC_ISSUER: exposed.OIDC_ISSUER });
+      expect(errors.map((e) => e.path)).toEqual(['/TRUSTED_PROXIES']);
+      expect(JSON.stringify(errors)).not.toContain(host);
+    }
+  });
+
+  it('AUT-13-AC1: modo expuesto con issuer http falla en /OIDC_ISSUER', () => {
+    expect(pathsOf({ ...VALID, HOST: '0.0.0.0', TRUSTED_PROXIES: '172.29.10.10' })).toEqual(['/OIDC_ISSUER']);
+  });
+
+  it('AUT-13-AC1: TRUSTED_PROXIES inválida falla en /TRUSTED_PROXIES sin citar el valor', () => {
+    for (const bad of ['0.0.0.0/0', '::/0', '10.0.0.0/8', 'caddy', '']) {
+      const errors = failed({ ...VALID, ...exposed, TRUSTED_PROXIES: bad });
+      expect(errors.map((e) => e.path)).toEqual(['/TRUSTED_PROXIES']);
+      if (bad !== '') expect(JSON.stringify(errors)).not.toContain(bad);
+    }
+  });
+
+  it('AUT-13-AC1: HOST con un nombre de host falla en /HOST sin citarlo', () => {
+    const errors = failed({ ...VALID, HOST: 'auth.example.com', TRUSTED_PROXIES: '172.29.10.10' });
+    expect(errors.map((e) => e.path)).toContain('/HOST');
+    expect(JSON.stringify(errors)).not.toContain('auth.example.com');
+  });
+
+  it('AUT-13-AC1: expuesta y válida -> proxied con la regla parseada', () => {
+    const result = loadConfig({ ...VALID, ...exposed });
+    expect(result).toMatchObject({ ok: true, config: { exposure: 'proxied', host: '0.0.0.0' } });
+    if (!result.ok) return;
+    expect(result.config.trustedProxies('172.29.10.10')).toBe(true);
+    expect(result.config.trustedProxies('::ffff:172.29.10.10')).toBe(true);
+    expect(result.config.trustedProxies(undefined)).toBe(false);
+    expect(result.config.trustedProxies('127.0.0.1')).toBe(false);
+  });
+
+  it('AUT-13-AC1: exposure se calcula también con NODE_ENV=production y HOST loopback', () => {
+    const prod = loadConfig({
+      ...VALID, NODE_ENV: 'production', OIDC_ISSUER: exposed.OIDC_ISSUER,
+      DATABASE_URL: 'postgres://u:otra-clave@127.0.0.1:5437/db',
+    });
+    expect(prod).toMatchObject({ ok: true, config: { exposure: 'proxied' } });
+  });
+
+  it('AUT-13-AC1: la config de siempre es loopback y confía solo en loopback', () => {
+    const result = loadConfig({ ...VALID });
+    expect(result).toMatchObject({ ok: true, config: { exposure: 'loopback' } });
+    if (!result.ok) return;
+    expect(result.config.trustedProxies('127.0.0.1')).toBe(true);
+    expect(result.config.trustedProxies('::1')).toBe(true);
+    expect(result.config.trustedProxies('192.0.2.1')).toBe(false);
+    for (const host of ['127.0.0.1', '::1', 'localhost']) expect(loadConfig({ ...VALID, HOST: host }).ok).toBe(true);
   });
 });

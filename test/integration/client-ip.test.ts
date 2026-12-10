@@ -35,10 +35,11 @@ describe('IP real y freno grueso (AUT-8, D4/D5)', () => {
     expect(spoof.json()).toEqual({ ip: '192.0.2.1' });
   });
 
-  it('AUT-8-AC8: loadConfig sigue rechazando HOST=0.0.0.0', () => {
+  // AUT-13: HOST=0.0.0.0 ya no se rechaza por el modo proxy de Koa; exige TRUSTED_PROXIES escrita a mano.
+  it('AUT-8-AC8: loadConfig sigue sin aceptar HOST=0.0.0.0 a secas (AUT-13: exige TRUSTED_PROXIES)', () => {
     const result = loadConfig({ ...BASE_ENV, HOST: '0.0.0.0' });
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.errors.map((e) => e.path)).toContain('/HOST');
+    if (!result.ok) expect(result.errors.map((e) => e.path)).toContain('/TRUSTED_PROXIES');
   });
 
   const expectFlood = (res: { statusCode: number; headers: Record<string, unknown>; json(): any }) => {

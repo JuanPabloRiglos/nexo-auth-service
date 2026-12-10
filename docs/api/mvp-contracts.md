@@ -39,8 +39,9 @@ Con `prompt=none`, sin sesión central válida o sin acceso a la app (y sin posi
 | Estado sesión central | ~~`GET /v1/portal/session`~~ | — | Reemplazada por `GET /v1/portal/account` (AUT-23); ver la sección "Consola (AUTH-012)" |
 | Otra cuenta | `POST /v1/portal/interactions/{interactionId}/switch-account` | Cookie `_interaction` + interactionId + Origin del issuer | "Entrar con otra cuenta" desde "Sin acceso": cierra la sesión central (si hay) y devuelve la `continuation` que reinicia la autorización de la misma app (AUT-19); ver la sección "Otra cuenta" |
 | Logout central | `GET` y `POST /v1/portal/logout` | Cookie host-only de Auth (el POST suma Origin del issuer) | Reemplaza a `DELETE /v1/portal/session` (AUTH-011, AUT-20). Solo con `OIDC_LOGOUT_UI=portal`; ver la sección "Logout" |
-| Solicitar recovery | `POST /v1/password-recovery-requests` | Público; `{email}` | Genérico y token anterior invalidado; 202 |
-| Completar recovery | `POST /v1/password-recoveries` | Público con token | Cambia credential y revoca grants; 204 |
+| Solicitar recovery | `POST /v1/portal/password-recovery-requests` (AUT-29) | Origin del issuer; `{email}` | Genérico y token anterior invalidado; 202; ver la sección "Recuperar la contraseña" |
+| Verificar el link | `POST /v1/portal/password-recoveries/check` (AUT-29) | Origin del issuer; `{token}` | No lo consume; 200 o 400 `RECOVERY_TOKEN_INVALID` |
+| Completar recovery | `POST /v1/portal/password-recoveries` (AUT-29) | Origin del issuer; `{token,newPassword}` | Cambia credential y cierra todo lo abierto; 204 sin cuerpo |
 | Suspender Membership / acceso | `PATCH /v1/tenants/{tenantId}/memberships/{membershipId}`, `PUT/DELETE /v1/tenants/{tenantId}/memberships/{membershipId}/applications/{applicationId}` | operador/admin scoped | Cambio auditado y linealizado; 200/204 |
 
 Todas las operaciones listadas pertenecen al alcance MVP, sujetas a la biblioteca OIDC para rutas estándar. `platform_operator` administra Tenant, Application, clients y grants de roles; solo él puede suspender/reactivar User global. Cada Tenant recibe una Application administrativa reservada y client/BFF gestionado por plataforma. Para otorgar `tenant_admin`, primero existe Membership y ApplicationAccess vigentes al cliente administrativo de ese Tenant; luego `platform_operator` hace grant separado. Emitir un token de management y cada request de consola/API requieren Membership, app administrativa activa, ApplicationAccess y role grant vigentes en servidor. No hay endpoint que confiera rol al aceptar invitación ordinaria. No se confía en role claims antiguos. Esto cubre el control plane acotado del portfolio, no IAM general.
@@ -76,8 +77,9 @@ Todos los campos de ejemplo son propuestas del contrato NEXO, no extensiones al 
 | `POST /v1/portal/interactions/{interactionId}/switch-account` | cookie `_interaction`, Origin del issuer, body `{}` (se ignora) | `{data:{continuation}}`; 200; 403 `ACCESS_DENIED` sin Origin; 404 (interacción inexistente, vencida o distinta de la cookie) |
 | `GET /v1/portal/logout` | cookie Auth | `{data:{clientName,homeUrl,confirm}}`; 200 o 404 (sin pedido pendiente, vencido o `library`) |
 | `POST /v1/portal/logout` | cookie Auth, Origin del issuer, body `{}` | `{data:{redirectTo}}`; 200; 403 `ACCESS_DENIED` sin Origin; 404 como el GET |
-| `POST /v1/password-recovery-requests` | `email`, `Idempotency-Key?` | `{data:{accepted:true}}`; 202, respuesta constante |
-| `POST /v1/password-recoveries` | `token`, `newPassword` | 204; rota credential y revoca grants/sesiones |
+| `POST /v1/portal/password-recovery-requests` (AUT-29; desvío consciente de la ruta `/v1/password-recovery-requests` propuesta: lo consume el Portal) | `email` | `{data:{expiresInS:1800}}`; 202, mismo cuerpo exista o no la cuenta |
+| `POST /v1/portal/password-recoveries/check` (AUT-29) | `token` | `{data:{valid:true}}`; 200 o 400 `RECOVERY_TOKEN_INVALID` |
+| `POST /v1/portal/password-recoveries` (AUT-29) | `token`, `newPassword` | 204 sin cuerpo; rota credential y cierra sesión central, codes, grants y refresh |
 | `POST /v1/platform/tenants` | `name` | `{data:{tenant:{id,status}}}`; 201 |
 | `PATCH /v1/platform/tenants/{tenantId}` | `status` (`active`/`suspended`) (en el MVP no hay endpoint: es CLI, `pnpm user:suspend`/`user:reactivate`, AUT-18) | `{data:{tenant:{id,status,updatedAt}}}`; 200 |
 | `POST /v1/platform/tenants/{tenantId}/applications` | `name`, `slug` | `{data:{application:{id,tenantId,status}}}`; 201 |
@@ -264,11 +266,55 @@ Orden: el dueño primero; después `lastLoginAt` descendente (sin ingreso al fin
 - Si la interacción nació con una sesión central, se cierra con `endCentralSession` (`reason: 'switch_account'`: Grants, tokens, Session y `sso_sessions`, y la cookie `__Host-nexo_session` se borra en esta respuesta); si no, no se cierra ni audita nada. Después se destruye la interacción vieja (un segundo POST o un GET dan 404). Una sesión distinta en la cookie no se cierra.
 - Límite aceptado (D7): al cumplirse las 8 h absolutas la Session de la librería vence a la vez, la interacción nace sin sesión y `sessionExpired` es `false`.
 
+## Recuperar la contraseña (AUT-29)
+
+Las tres rutas llevan Origin igual al del issuer (403 `ACCESS_DENIED` si no), body estricto (`additionalProperties: false`, sin coerción de tipos: un campo extra o un tipo incorrecto es `400 VALIDATION_FAILED`) y `Cache-Control: no-store`.
+
+```jsonc
+// 1) Pedir el link. email: string <= 320.
+POST /v1/portal/password-recovery-requests   { "email": "ana@ejemplo.test" }
+202 { "data": { "expiresInS": 1800 } }        // SIEMPRE el mismo cuerpo: exista o no la cuenta, esté o no frenado el email
+400 VALIDATION_FAILED  details: [{ "field": "email", "code": "EMAIL_INVALID" }]   // solo la forma del email
+429 RATE_LIMITED (Retry-After)                 // solo el freno por IP
+
+// 2) ¿El link sirve? (no lo consume). token: ^[A-Za-z0-9_-]{43}$
+POST /v1/portal/password-recoveries/check    { "token": "…" }
+200 { "data": { "valid": true } }
+400 RECOVERY_TOKEN_INVALID                     // inexistente, vencido, usado, reemplazado o persona suspendida
+429 RATE_LIMITED
+
+// 3) Cambiar la contraseña. newPassword: string <= 1024 (la política la valida el servicio).
+POST /v1/portal/password-recoveries          { "token": "…", "newPassword": "…" }
+204                                            // sin cuerpo
+400 RECOVERY_TOKEN_INVALID                     // mismo cuerpo que en (2)
+400 VALIDATION_FAILED details: [{ "field": "newPassword", "code": "PASSWORD_TOO_SHORT" | "PASSWORD_TOO_LONG" | "PASSWORD_EQUALS_EMAIL" }]
+429 RATE_LIMITED                               // freno por IP o cola de hashes llena
+```
+
+- **Orden del pedido:** Origin, schema, freno `recovery_ip` (se consume siempre, exista o no la cuenta), forma del email (400), freno `recovery_email` (si rechaza: 202 sin token ni mail, y el token válido anterior sigue valiendo), búsqueda: solo una persona `active` con credencial `password` activa recibe token y mail. Toda 202 sale no antes de 300 ms desde que empezó el handler (anti-enumeración por tiempo). El mail sale después de responder y sin esperarlo; si falla, queda el log `recovery.mail_failed` y se borra la fila `recovery_email` de esa clave para que un re-pedido inmediato vuelva a mandar.
+- **Vocabulario del token:** *vivo* = sin consumir ni invalidar (un solo vivo por persona, índice único parcial); *válido* = vivo, no vencido y la persona `active`. Un pedido nuevo invalida el vivo anterior, también si ya había vencido.
+- **Link del mail:** `<origen de OIDC_ISSUER>/recuperar/nueva#t=<token>`. El token va en el fragmento (el navegador no lo manda al servidor: no queda en logs ni en `Referer`); el origen sale de `OIDC_ISSUER`, nunca de `Host` ni `X-Forwarded-Host`. Se guarda solo el SHA-256 del token (32 bytes de `randomBytes`, 43 caracteres base64url, TTL 1800 s).
+- **Completar:** freno `recovery_verify_ip`, token válido, política de contraseña (15 a 128 caracteres y distinta de sus emails), hash fuera de la transacción y una transacción que toma primero `FOR UPDATE` del user y después el token, lo revalida, cambia el hash, consume el token, suma `security_version`, revoca `sso_sessions` y borra Session, Grants, codes, tokens e Interactions (`revokeEverythingForUser`), reemplaza los desafíos de registro vivos de sus emails y audita `auth.recovery.completed`. `user_emails.verified_at` no se toca. No queda sesión iniciada. Después sale el mail de confirmación (sin esperarlo).
+- **Auditoría:** `auth.recovery.requested` (`emailHash`, `reason`: `sent`, `unknown_email`, `suspended`, `no_credential`, `throttled`), `auth.recovery.completed` y `auth.recovery.failed` (solo si el token existe pero no sirve: `expired`, `consumed`, `invalidated`, `suspended`). Un token inexistente no se audita: deja el log `recovery.token_unknown`. Frenos: `RECOVERY_IP_LIMIT` (3) y `RECOVERY_EMAIL_LIMIT` (1) por `RECOVERY_WINDOW_S` (3600; el `Retry-After` del pedido puede pasar de 900 s y el Portal lo topa), `RECOVERY_VERIFY_IP_LIMIT` (30) por `RECOVERY_VERIFY_WINDOW_S` (900) para check y cambio.
+- **Mails** (texto plano): `Recuperá tu contraseña de NEXO` (con el link, vence en 30 minutos, un solo uso) y `Tu contraseña de NEXO cambió` (avisa que se cerraron las sesiones abiertas).
+
 ## Origen, cookies, logout y CSRF
 
 Propuesta de demo: `identity.example.test` es el origen público compartido de Portal y Auth; reverse proxy sirve las páginas Astro SSR del Portal y reenvía `/oidc/*` y `/v1/*` a Auth. Auth es dueño del cookie SSO host-only (sin `Domain` compartido), de su emisión y validación; Portal no maneja tokens, no crea sesión de negocio ni borra cookies de otros hosts. Las aplicaciones demo viven en orígenes separados: cada BFF guarda tokens server-side y usa su propia cookie host-only. Auth emite el resultado OIDC para el BFF; no comparte cookie entre dominios.
 
 Mutaciones desde browser usan CSRF y validación Origin según perfil. Logout local pertenece a la aplicación/BFF y termina solo su cookie/sesión. Logout central revoca sesión/grants/refresh en Auth e impide canje/refresh; no puede borrar cookies host-only de otros BFFs. Ninguno retira criptográficamente access token ya emitido, que vence por `exp`.
+
+### Modo expuesto (AUT-13, AUTH-013)
+
+Los consumidores (BFF y apps) usan siempre la URL pública del issuer, también para el canje del code y el refresh; nunca llaman al contenedor de Auth. En
+modo `proxied` (`HOST` no loopback o `NODE_ENV=production`) y fuera de `/livez` y `/readyz`, toda ruta (también `/oidc/*`) puede responder, con envelope
+y `Cache-Control: no-store`, sin incluir nunca el valor de un encabezado recibido:
+
+| Status | `error.type` / `code` | Cuándo |
+|---|---|---|
+| 403 | `authorization_error` / `UNTRUSTED_PEER` | el peer del socket no está en `TRUSTED_PROXIES` |
+| 400 | `validation_error` / `INSECURE_TRANSPORT` | `X-Forwarded-Proto` ausente o distinto de exactamente `https` |
+| 421 | `validation_error` / `MISDIRECTED_REQUEST` | el host efectivo (`X-Forwarded-Host`, o `Host` si no viene) no es el host del issuer, o trae varios valores, o el request-target no está en forma de origen (`GET http://otro/...`) |
 
 ## Errores y estados por operación
 

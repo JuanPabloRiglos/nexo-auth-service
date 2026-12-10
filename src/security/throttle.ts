@@ -34,7 +34,11 @@ export type ThrottleScope =
   | 'signup_verify_email'
   // AUT-22 D2: frenos de la Consola.
   | 'account_write'
-  | 'app_create';
+  | 'app_create'
+  // AUT-29 D1: recuperación de contraseña (pedido por IP y por email, y check/complete por IP).
+  | 'recovery_ip'
+  | 'recovery_email'
+  | 'recovery_verify_ip';
 export type ThrottleDecision = { allowed: true } | { allowed: false; retryAfterS: number };
 
 const INTERVAL = (param: string): string => `make_interval(secs => ${param}::double precision)`;

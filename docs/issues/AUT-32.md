@@ -111,7 +111,7 @@ CLI: `pnpm ops:cleanup` (`src/cli/cleanup.ts`, una corrida, imprime conteos por 
 
 ## Desvíos respecto del issue
 
-- `password_recovery_tokens` (AUT-29) no existe todavía en esta rama: `runCleanup` no la limpia ni se tocaron los frenos `recovery_*`. Al mergear `dev` con AUT-29 hay que sumar esa tabla a `CLEANUP_TABLES`/`WHERE` y pasar sus digests a `pii`.
+- Tras mergear `dev` con AUT-29: `password_recovery_tokens` entra a la limpieza (`expires_at < now - 1 día`) y los frenos `recovery_ip`/`recovery_email`/`recovery_verify_ip` usan el hasher pii (HMAC); tests de AUT-29 adaptados.
 - `ops/staging/generate-env.ts` y `docs/runbooks/deploy.md` no existen en la rama: no se tocaron (el secreto nuevo queda documentado en `.env.example`, CHANGELOG y arquitectura). No hay Dockerfile: "también en la imagen" no aplica todavía.
 - AC4: en vez de un reloj falso, la primera corrida tiene un retardo inyectable (`AppDeps.cleanup.firstRunDelayMs`, default 60 s) y los tests usan retardos cortos con timers reales.
 - `runCleanup` no aborta ante el error de una tabla: lo acumula en `errors` y sigue con las demás; el scheduler loguea `cleanup.failed` (warn) si hay errores.

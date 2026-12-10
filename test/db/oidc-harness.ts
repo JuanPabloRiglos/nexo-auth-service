@@ -54,6 +54,8 @@ export type StackOptions = {
   env?: Record<string, string>;
   // AUT-32: retardo de la primera corrida de la limpieza (default 60 s); solo tests.
   cleanup?: { firstRunDelayMs: number; batchSize?: number };
+  // AUT-29: un mailer propio (con compuerta o fallas a pedido); por defecto el FakeMailer simple.
+  mailer?: FakeMailer;
 };
 
 // Base efímera migrada + seed real + app en 127.0.0.1:<puerto libre>. Sin Portal real.
@@ -108,7 +110,7 @@ export const startStack = async (options: StackOptions = {}): Promise<Stack> => 
   if (!clientSecret) throw new Error('el seed no entregó el secreto');
 
   const logs = captureLogs();
-  const mailer = createFakeMailer();
+  const mailer = options.mailer ?? createFakeMailer();
   const app = buildApp(result.config, {
     logStream: logs.stream,
     mailer,

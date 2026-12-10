@@ -10,6 +10,7 @@ import { createSmtpMailer } from './mail/smtp-mailer.ts';
 import { createCleanupScheduler } from './ops/cleanup-scheduler.ts';
 import { ipKey } from './security/client-ip.ts';
 import { createFloodLimiter } from './security/flood-limit.ts';
+import { createProxyGuard } from './security/proxy-guard.ts';
 import { createOidc, type OidcTestHooks } from './oidc/index.ts';
 import {
   buildLoggerOptions,
@@ -20,6 +21,8 @@ import {
 import { createLifecycle, registerHealthRoutes, type Lifecycle } from './observability/health.ts';
 import { registerPortalRoutes, sendError, sendRateLimited } from './portal/routes.ts';
 import type { AuthConfig } from './shared/config.ts';
+import { registerRecoveryRoutes } from './recovery/routes.ts';
+import { createRecoveryService } from './recovery/service.ts';
 import { registerSignupRoutes } from './signup/routes.ts';
 import { createSignupService } from './signup/service.ts';
 import { createPool, describeDbError, type Db } from './shared/db.ts';
@@ -56,8 +59,9 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
     genReqId: generateRequestId,
     requestIdHeader: false,
     bodyLimit: BODY_LIMIT_BYTES,
-    // T10: solo el proxy local (loopback) puede poner X-Forwarded-*.
-    trustProxy: ['127.0.0.1', '::1'],
+    // AUTH-013 d1/d2: la misma regla que usa el guard; `request.ip` es la dirección más a la derecha de
+    // X-Forwarded-For que no es un proxy confiable.
+    trustProxy: (address: string) => config.trustedProxies(address),
   });
 
   // `connect` no corre al crear el Pool (es lazy): con la DB caída el proceso arranca y
@@ -73,11 +77,20 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
   });
 
   // T11: los `onRequest` globales van ANTES de registrar middie (corren en orden de registro).
+  // AUTH-013 d4: el guard de proxy va primero: borra los encabezados de peers no confiables y, expuesto, valida.
+  app.addHook(
+    'onRequest',
+    createProxyGuard({
+      isTrusted: config.trustedProxies,
+      exposure: config.exposure,
+      issuerHost: new URL(config.oidc.issuer).host.toLowerCase(),
+    }),
+  );
   app.addHook('onRequest', async (request, reply) => {
     // Los logs del provider (Q13c) y las respuestas de /oidc/* llevan el request ID.
     (request.raw as { reqId?: string }).reqId = request.id;
     // AUT-16 (revisión): la IP que vale para auditar dentro de oidc-provider es la de Fastify (confía solo en
-    // loopback). `ctx.ip` de Koa, con `provider.proxy = true`, toma el primer X-Forwarded-For, que pone el cliente.
+    // TRUSTED_PROXIES). `ctx.ip` de Koa, con `provider.proxy = true`, toma el primer X-Forwarded-For, que pone el cliente.
     (request.raw as { clientIp?: string }).clientIp = request.ip;
     reply.raw.setHeader('x-request-id', request.id);
   });
@@ -147,6 +160,14 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
   });
   const hashLimiter = createHashLimiter(config.hash);
   const pii = createPiiHasher(config.piiHashKey);
+  const recoveryService = createRecoveryService({
+    db, mailer, hashLimiter, pii, recovery: config.recovery, log: app.log, clock: () => new Date(),
+    issuerOrigin: new URL(config.oidc.issuer).origin,
+  });
+  // D4: `app.close()` espera los envíos de mail en curso; registrado después del hook de la base, corre antes (LIFO).
+  app.addHook('onClose', async () => {
+    await recoveryService.drain();
+  });
   registerPortalRoutes(app, {
     db,
     oidc,
@@ -181,6 +202,7 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
       scheduler.start();
     });
   }
+  registerRecoveryRoutes(app, { db, config, pii, service: recoveryService });
 
   // `app.use` existe cuando middie terminó de cargar (registro diferido de Fastify).
   void app.register(middie).after(() => {
