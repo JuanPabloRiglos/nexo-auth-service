@@ -34,6 +34,14 @@ type RecoveryDeps = {
 
 type RequestReason = 'sent' | 'unknown_email' | 'suspended' | 'no_credential' | 'throttled';
 
+const classifyMailError = (error: unknown): { errCode?: string; responseCode?: number } => {
+  const { code, responseCode } = (error ?? {}) as { code?: unknown; responseCode?: unknown };
+  return {
+    ...(typeof code === 'string' ? { errCode: code } : {}),
+    ...(typeof responseCode === 'number' ? { responseCode } : {}),
+  };
+};
+
 export const createRecoveryService = ({ db, mailer, hashLimiter, recovery, issuerOrigin, log, clock }: RecoveryDeps) => {
   // D4: envíos en curso. `drain` (hook onClose) los espera para no cortar un envío ni dejar queries después del cierre.
   const pending = new Set<Promise<void>>();
@@ -43,9 +51,10 @@ export const createRecoveryService = ({ db, mailer, hashLimiter, recovery, issue
     const job = (async () => {
       try {
         await mailer.send(message);
-      } catch {
+      } catch (error) {
         try {
-          log.warn('recovery.mail_failed');
+          // Solo una clasificación (código del sistema o respuesta SMTP): el mensaje puede traer direcciones.
+          log.warn({ mailError: classifyMailError(error) }, 'recovery.mail_failed');
           // Sin esto, un SMTP caído deja a la persona una hora sin poder pedir otro link.
           if (retryKey !== undefined) {
             await db.query("DELETE FROM login_throttle WHERE scope = 'recovery_email' AND key_hash = $1", [retryKey]);

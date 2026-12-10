@@ -43,6 +43,8 @@ declare module 'fastify' {
     lifecycle: Lifecycle;
     db: Db;
     mailer: Mailer;
+    // AUT-29: espera los envíos de mail diferidos de la recuperación (los tests lo usan antes de limpiar).
+    drainRecoveryMail: () => Promise<void>;
   }
 }
 
@@ -156,6 +158,7 @@ export const buildApp = (config: AuthConfig, deps: AppDeps = {}) => {
     db, mailer, hashLimiter, recovery: config.recovery, log: app.log, clock: () => new Date(),
     issuerOrigin: new URL(config.oidc.issuer).origin,
   });
+  app.decorate('drainRecoveryMail', () => recoveryService.drain());
   // D4: `app.close()` espera los envíos de mail en curso; registrado después del hook de la base, corre antes (LIFO).
   app.addHook('onClose', async () => {
     await recoveryService.drain();

@@ -268,6 +268,8 @@ Orden: el dueño primero; después `lastLoginAt` descendente (sin ingreso al fin
 
 ## Recuperar la contraseña (AUT-29)
 
+Suspender a la persona (y cualquier llamador de `revokeEverythingForUser`) invalida su link vivo: aunque se la reactive dentro de los 30 minutos, ese link responde `RECOVERY_TOKEN_INVALID` y la auditoría `auth.recovery.failed` lleva `reason: invalidated` (el motivo `suspended` queda para casos sin esa revocación).
+
 Las tres rutas llevan Origin igual al del issuer (403 `ACCESS_DENIED` si no), body estricto (`additionalProperties: false`, sin coerción de tipos: un campo extra o un tipo incorrecto es `400 VALIDATION_FAILED`) y `Cache-Control: no-store`.
 
 ```jsonc
