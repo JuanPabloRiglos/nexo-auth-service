@@ -67,6 +67,12 @@ await paso('test', async () => {
   pnpm('test');
 });
 
+// AUT-31 D8: el drill de backup y restore (fuera de `pnpm test`) usa el mismo Postgres de tests y el contenedor de `pnpm db:up`.
+await paso('drill de backup y restore', async () => {
+  exigir(await postgresArriba(), 'Postgres de tests no responde en 127.0.0.1:5437: levantalo con `pnpm db:up`');
+  pnpm('test:drill');
+});
+
 await paso('docker build', () => {
   const r = spawnSync('docker', ['build', '--build-arg', `GIT_SHA=${sha}`, '-t', `${IMAGEN}:local`, '-t', `${IMAGEN}:${sha}`, '.'], { cwd: raiz, stdio: 'inherit' });
   exigir(r.status === 0, `docker build terminó con código ${r.status}`);

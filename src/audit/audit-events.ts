@@ -46,6 +46,8 @@ export type AuditEvent = {
     targetUserId?: string;
     // AUT-27: dueño anterior en `app.owner_assigned` (null si no había).
     previousOwnerUserId?: string | null;
+    // AUT-31 D4: conteos de la revocación post-restore (enteros, nunca datos).
+    restore?: { payloads: number; sessions: number; users: number; challenges: number; recoveryTokens: number };
     // AUT-22 D2: nombres de los campos cambiados (nunca los valores).
     fields?: string[];
     reason?:
@@ -72,9 +74,38 @@ export type AuditEvent = {
   };
 };
 
+// AUT-31 D6: espejo de la auditoría en el log del proceso. Si el host guarda los logs fuera de la base, son el registro
+// externo para reconciliar lo ocurrido después de un snapshot. Solo IDs: nada de `ip`, `emailHash` ni el resto de la
+// metadata. La línea sale ANTES del COMMIT: puede incluir eventos de una transacción que después se revierte.
+export type AuditMirrorLogger = { info(fields: Record<string, unknown>, message: string): void };
+
+let mirror: AuditMirrorLogger | undefined;
+
+// Una vez por proceso: `buildApp` y cada CLI. `undefined` lo apaga.
+export const configureAuditMirror = (logger: AuditMirrorLogger | undefined): void => {
+  mirror = logger;
+};
+
+const mirrorFields = (event: AuditEvent): Record<string, unknown> => ({
+  scope: 'audit',
+  action: event.action,
+  actorUserId: event.actorUserId,
+  tenantId: event.tenantId,
+  requestId: event.requestId,
+  ...(event.metadata.targetUserId === undefined ? {} : { targetUserId: event.metadata.targetUserId }),
+  ...(event.metadata.clientId == null ? {} : { clientId: event.metadata.clientId }),
+});
+
+// Para los CLIs: una línea JSON por evento (misma forma que pino: level 30, msg, time).
+export const jsonLineAuditLogger = (write: (line: string) => unknown): AuditMirrorLogger => ({
+  info: (fields, message) => void write(`${JSON.stringify({ level: 30, time: Date.now(), ...fields, msg: message })}
+`),
+});
+
 // `occurred_at` lo pone la app (convención de AUT-6). Un error de la base se propaga: sin
 // auditoría no hay login.
 export const recordAuditEvent = async (db: Queryable, event: AuditEvent, now: Date = new Date()): Promise<void> => {
+  mirror?.info(mirrorFields(event), 'audit');
   await db.query(
     `INSERT INTO audit_events (occurred_at, action, actor_user_id, tenant_id, request_id, ip, metadata)
      VALUES ($1::timestamptz, $2, $3, $4, $5, $6::inet, $7::jsonb)`,

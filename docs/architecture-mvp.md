@@ -131,3 +131,7 @@ sequenceDiagram
 ```
 
 El BFF genera y valida state/nonce y conserva PKCE verifier; Auth valida parámetros de protocolo que recibe. `interactionId` no es login OAuth alternativo: es corto, opaco, de un uso/replay-safe y ligado server-side a request/client/redirect validado. Sin interacción válida, Portal no crea sesión ni continuation. AUTH-SPIKE-001 debe confirmar cómo se integra la UI con la biblioteca elegida sin copiar protocolo. Portal no lee tokens ni borra cookies de BFF. Logout local lo hace cada BFF; logout central invalida sesión/refresh en Auth.
+
+## Backup y restauración (AUT-31)
+
+Implementado: backups cifrados de Postgres con `pnpm ops:backup` (AES-256-GCM, manifiesto, retención de 7 días solo tras un backup exitoso), restore aislado en una base nueva con `pnpm ops:restore` (integridad antes que nada, permisos de AUT-30, migraciones al día) y revocación post-restore obligatoria (`oidc_payloads`, `sso_sessions`, `security_version`, desafíos de registro y links de recuperación). Al reabrir se rotan `OIDC_JWKS` y `OIDC_COOKIE_KEYS`. Lo ocurrido después del snapshot se reconcilia con el espejo de auditoría en el log (línea `audit`, solo IDs) y la tabla del runbook `docs/runbooks/backup-restore.md`. `pnpm test:drill` lo ensaya de punta a punta. Metas: RPO <= 24 h, RTO <= 60 min. `quality-and-operations.md` (nexo-architecture) sigue marcando esto como propuesto: queda anotado para el próximo ajuste del mapa.

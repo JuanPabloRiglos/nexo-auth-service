@@ -1,3 +1,4 @@
+import { configureAuditMirror, jsonLineAuditLogger } from '../audit/audit-events.ts';
 import { assignOwner, reactivateApp, suspendApp, type AppAdminResult } from '../account/app-admin.ts';
 import { normalizeEmail } from '../identity/email.ts';
 import { generateRequestId } from '../shared/request-id.ts';
@@ -86,6 +87,7 @@ export const runAppAdmin = async (options: RunAppAdminOptions): Promise<number> 
 };
 
 if (import.meta.main) {
+  configureAuditMirror(jsonLineAuditLogger((line) => process.stderr.write(line)));
   process.exitCode = await runAppAdmin({
     env: process.env,
     argv: process.argv.slice(2),
