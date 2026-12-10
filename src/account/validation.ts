@@ -1,4 +1,4 @@
-// AUT-24 D1: validación pura del alta de una app de la consola. La reusa AUT-25 (editar). Sin IO: se prueba con unit.
+// AUT-24 D1: validación pura del alta de una app de la consola. `validateAppPatch` (AUT-25, editar) comparte `parseConsoleUrl`. Sin IO: se prueba con unit.
 export type AppInputField = 'name' | 'homeUrl' | 'redirectUri' | 'postLogoutRedirectUri';
 export type AppInputCode = 'REQUIRED' | 'TOO_LONG' | 'INVALID' | 'INVALID_URL' | 'HTTPS_REQUIRED';
 export type AppInputDetail = { field: AppInputField; code: AppInputCode };
