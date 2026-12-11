@@ -22,7 +22,7 @@ describe('migración applications-first-party (AUT-28 D1)', () => {
     "SELECT data_type, is_nullable, column_default FROM information_schema.columns WHERE table_name = 'applications' AND column_name = 'first_party'");
 
   it('AUT-28-AC5: el backfill marca true las apps sin dueño y false las con dueño; el default es false; el down quita la columna', async () => {
-    await db.migrate('down', 2); // AUT-29 (password-recovery) y applications-first-party
+    await db.migrate('down', 3); // la purga de auditoría (hardening), AUT-29 (password-recovery) y applications-first-party
     expect((await column()).rows).toEqual([]);
     const tenant = (await client.query("INSERT INTO tenants (name) VALUES ('T') RETURNING id")).rows[0].id;
     const user = (await client.query('INSERT INTO users DEFAULT VALUES RETURNING id')).rows[0].id;

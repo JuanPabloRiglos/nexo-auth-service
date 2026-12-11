@@ -6,6 +6,9 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
 import { runner } from 'node-pg-migrate';
 
+import { buildApp } from '../../src/app.ts';
+import { runCleanup } from '../../src/ops/cleanup.ts';
+import { buildTestConfig } from '../helpers/config.ts';
 import { MIGRATIONS_DIR } from './ephemeral.ts';
 import { testDatabaseUrl, withDatabase } from './helpers.ts';
 
@@ -149,5 +152,158 @@ describe('roles y permisos de base (AUT-30 D5)', () => {
 
     expect(await sqlstate(asRole(app, appPassword, withGrants), 'SELECT count(*) FROM users')).toBeUndefined();
     expect(await sqlstate(asRole(app, appPassword, without), 'SELECT count(*) FROM users')).toBe('42501');
+  });
+  // Hardening B2/B3 (docs/seguridad/2026-12-10-pruebas-seguridad.md). Una base con owner, grants y migraciones, y filas de auditoría
+  // sembradas por el propio rol de la app (INSERT sí puede).
+  const hardenedDb = async () => {
+    const name = `auth_roles_${randomBytes(5).toString('hex')}`;
+    await createDatabase(name, false);
+    expect(applyGrants(name).status).toBe(0);
+    await migrateAs(asRole(owner, ownerPassword, name));
+    const appUrl = asRole(app, appPassword, name);
+    const client = new pg.Client({ connectionString: appUrl });
+    await client.connect();
+    const insert = (id: string, daysAgo: number) =>
+      client.query(
+        "INSERT INTO audit_events (occurred_at, action, request_id, metadata) VALUES (now() - make_interval(days => $1::int), 'auth.login.failed', $2, '{}')",
+        [daysAgo, id],
+      );
+    await insert('vencida', 100);
+    await insert('vigente', 1);
+    return { name, appUrl, client, insert };
+  };
+
+  it('AUT-HARD-B2: el app no puede hacer DELETE en audit_events (vigente ni vencida); la limpieza borra solo lo vencido', async () => {
+    const { appUrl, client } = await hardenedDb();
+    try {
+      expect(await sqlstate(appUrl, "DELETE FROM audit_events WHERE request_id = 'vigente'")).toBe('42501');
+      expect(await sqlstate(appUrl, "DELETE FROM audit_events WHERE request_id = 'vencida'")).toBe('42501');
+      expect(await sqlstate(appUrl, 'UPDATE audit_events SET action = action')).toBeDefined();
+      const result = await runCleanup(client, new Date(), { auditRetentionDays: 90 });
+      expect(result.errors).toEqual([]);
+      expect(result.counts.audit_events).toBe(1);
+      const left = await client.query('SELECT request_id FROM audit_events');
+      expect(left.rows.map((r) => r.request_id)).toEqual(['vigente']);
+    } finally {
+      await client.end();
+    }
+  });
+
+  it('AUT-HARD-B2: purge_audit_events aplica un piso de 7 días aunque el llamador pida borrar todo, y rechaza argumentos nulos', async () => {
+    const { appUrl, client, insert } = await hardenedDb();
+    try {
+      await insert('de-6-dias', 6);
+      await insert('de-8-dias', 8);
+      const purged = await client.query("SELECT purge_audit_events(now() + interval '10 years', 100) AS n");
+      expect(purged.rows[0].n).toBe(2); // 'vencida' (100 d) y 'de-8-dias'
+      const left = await client.query('SELECT request_id FROM audit_events ORDER BY request_id');
+      expect(left.rows.map((r) => r.request_id)).toEqual(['de-6-dias', 'vigente']);
+      expect(await sqlstate(appUrl, 'SELECT purge_audit_events(NULL, 10)')).toBe('22023');
+      expect(await sqlstate(appUrl, "SELECT purge_audit_events(now(), 0)")).toBe('22023');
+    } finally {
+      await client.end();
+    }
+  });
+
+  it('AUT-HARD-B3: el app lee pgmigrations pero no la escribe; /readyz sigue en 200', async () => {
+    const { appUrl, client } = await hardenedDb();
+    let server: ReturnType<typeof buildApp> | undefined;
+    try {
+      expect(await sqlstate(appUrl, 'SELECT count(*) FROM pgmigrations')).toBeUndefined();
+      expect(await sqlstate(appUrl, "INSERT INTO pgmigrations (name, run_on) VALUES ('9999999999999_x', now())")).toBe('42501');
+      expect(await sqlstate(appUrl, "UPDATE pgmigrations SET name = name WHERE false")).toBe('42501');
+      expect(await sqlstate(appUrl, 'DELETE FROM pgmigrations WHERE false')).toBe('42501');
+      server = buildApp(buildTestConfig({ DATABASE_URL: appUrl }), { logStream: { write: () => undefined } });
+      await server.listen({ host: '127.0.0.1', port: 0 });
+      expect((await server.inject({ method: 'GET', url: '/readyz' })).statusCode).toBe(200);
+    } finally {
+      await server?.close();
+      await client.end();
+    }
+  });
+
+  it('AUT-HARD-B2/B3: re-correr grants.sql (base restaurada o ya migrada) deja el REVOKE aunque antes se hubiera dado el permiso', async () => {
+    const { name, appUrl, client } = await hardenedDb();
+    try {
+      // Simula el estado tras pg_restore --no-privileges: las tablas con los default privileges completos.
+      expect(psql(container, `GRANT DELETE ON audit_events TO ${app}; GRANT INSERT, UPDATE, DELETE ON pgmigrations TO ${app}`, name).status).toBe(0);
+      expect(await sqlstate(appUrl, 'DELETE FROM audit_events WHERE false')).toBeUndefined();
+      expect(applyGrants(name).status).toBe(0);
+      expect(await sqlstate(appUrl, 'DELETE FROM audit_events WHERE false')).toBe('42501');
+      expect(await sqlstate(appUrl, 'DELETE FROM pgmigrations WHERE false')).toBe('42501');
+      // El resto del DML sigue.
+      expect(await sqlstate(appUrl, 'DELETE FROM login_throttle WHERE false')).toBeUndefined();
+    } finally {
+      await client.end();
+    }
+  });
+
+  it('AUT-HARD-B2: EXECUTE de purge_audit_events solo para la app: un rol sin grant no puede, la app sí, y runCleanup como app anda', async () => {
+    const { name, appUrl, client } = await hardenedDb();
+    try {
+      const extra = 'nexo_hard_extra';
+      const extraPassword = randomBytes(12).toString('hex');
+      const admin = new pg.Client({ connectionString: adminUrl() });
+      await admin.connect();
+      try {
+        await admin.query(`DROP ROLE IF EXISTS ${extra}`);
+        await admin.query(`CREATE ROLE ${extra} LOGIN PASSWORD '${extraPassword}'`);
+        await admin.query(`GRANT CONNECT ON DATABASE ${name} TO ${extra}`);
+      } finally {
+        await admin.end();
+      }
+      try {
+        expect(await sqlstate(asRole(extra, extraPassword, name), 'SELECT purge_audit_events(now(), 10)')).toBe('42501');
+        expect(await sqlstate(appUrl, 'SELECT purge_audit_events(now(), 10)')).toBeUndefined();
+        // Re-correr grants.sql después de migrar mantiene el EXECUTE de la app y fuera a PUBLIC.
+        expect(applyGrants(name).status).toBe(0);
+        expect(await sqlstate(asRole(extra, extraPassword, name), 'SELECT purge_audit_events(now(), 10)')).toBe('42501');
+        const result = await runCleanup(client, new Date(), { auditRetentionDays: 90 });
+        expect(result.errors).toEqual([]);
+      } finally {
+        const cleanup = new pg.Client({ connectionString: adminUrl() });
+        await cleanup.connect();
+        await cleanup.query(`DROP OWNED BY ${extra}`).catch(() => undefined);
+        await cleanup.query(`DROP ROLE IF EXISTS ${extra}`).catch(() => undefined);
+        await cleanup.end();
+      }
+    } finally {
+      await client.end();
+    }
+  });
+
+  it('AUT-HARD-B2: upgrade de una base con el grants.sql viejo (sin EXECUTE de funciones): la migración le da EXECUTE a la app y la limpieza anda', async () => {
+    // El grants.sql anterior al hardening: sin la línea de default privileges de funciones ni el bloque condicional.
+    const oldGrants = GRANTS_SQL.slice(0, GRANTS_SQL.indexOf('-- Hardening (hallazgos'))
+      .split('\n')
+      .filter((line) => !line.includes('ON FUNCTIONS') && !line.includes('purge_audit_events'))
+      .join('\n');
+    expect(oldGrants).not.toContain('purge_audit_events');
+    const name = `auth_roles_${randomBytes(5).toString('hex')}`;
+    await createDatabase(name, false);
+    const granted = psql(container, oldGrants, name, { db: name, owner, app });
+    expect(granted.status, granted.stderr).toBe(0);
+    await migrateAs(asRole(owner, ownerPassword, name));
+    const appUrl = asRole(app, appPassword, name);
+    const client = new pg.Client({ connectionString: appUrl });
+    await client.connect();
+    const extra = 'nexo_hard_noinsert';
+    const extraPassword = randomBytes(12).toString('hex');
+    const admin = new pg.Client({ connectionString: adminUrl() });
+    await admin.connect();
+    try {
+      await admin.query(`DROP ROLE IF EXISTS ${extra}`);
+      await admin.query(`CREATE ROLE ${extra} LOGIN PASSWORD '${extraPassword}'`);
+      await admin.query(`GRANT CONNECT ON DATABASE ${name} TO ${extra}`);
+      const result = await runCleanup(client, new Date(), { auditRetentionDays: 90 });
+      expect(result.errors).toEqual([]);
+      expect(await sqlstate(appUrl, 'SELECT purge_audit_events(now(), 10)')).toBeUndefined();
+      expect(await sqlstate(asRole(extra, extraPassword, name), 'SELECT purge_audit_events(now(), 10)')).toBe('42501');
+    } finally {
+      await client.end();
+      await admin.query(`DROP OWNED BY ${extra}`).catch(() => undefined);
+      await admin.query(`DROP ROLE IF EXISTS ${extra}`).catch(() => undefined);
+      await admin.end();
+    }
   });
 });

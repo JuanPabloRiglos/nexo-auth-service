@@ -122,7 +122,7 @@ describe('migración console-apps (AUT-22 D1)', () => {
   it('AUT-22-AC1: el down deja el esquema como antes (sin filas nuevas) y el up lo restaura', async () => {
     await client.query('TRUNCATE audit_events, login_throttle');
     await client.query("UPDATE applications SET status = 'active'");
-    await db.migrate('down', 3); // Primero AUT-29 (password-recovery), AUT-28 (first-party), luego esta.
+    await db.migrate('down', 4); // Primero la función de purga de auditoría (hardening), AUT-29 (password-recovery), AUT-28 (first-party), luego esta.
     expect(await indexNames()).toEqual([]);
     const cols = await client.query(
       `SELECT table_name, column_name FROM information_schema.columns

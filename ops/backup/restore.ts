@@ -222,6 +222,9 @@ export const runRestore = async (options: {
           ...(signal ? { signal } : {}),
         });
         if (r.code !== 0) throw new Error(`pg_restore falló (código ${r.code}): ${r.stderr}`);
+        // `--no-privileges` descarta los GRANT/REVOKE del dump y las tablas restauradas heredan los default privileges: se
+        // reaplica grants.sql (idempotente) para que el app no tenga DELETE en audit_events ni DML en pgmigrations.
+        await must(psql(['-d', database, '-v', `db=${database}`, '-v', `owner=${OWNER}`, '-v', `app=${APP}`, '-f', '-'], { stdin: Readable.from([readFileSync(GRANTS_SQL)]) }), 'grants.sql tras pg_restore');
       });
       current = 'verificar como app';
       await timed('verificar como app', () => nodeOps.checkAppCanRead(conn(APP, appPassword)));

@@ -218,6 +218,9 @@ describe('AUT-31 AC2/AC3: restore', () => {
     expect(fake.calls[grants]!.stdin.toString()).toContain('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES');
     expect(fake.calls[restore]!.inner).toEqual(expect.arrayContaining(['--exit-on-error', '--single-transaction', '--no-owner', '--no-privileges', '--role=nexo_auth_owner']));
     expect(fake.calls.some((c) => c.inner.includes('--clean'))).toBe(false);
+    // Hardening B2/B3: grants.sql se reaplica DESPUÉS de pg_restore (--no-privileges deja los default privileges completos).
+    const regrants = fake.calls.findIndex((c, i) => i > restore && c.inner.includes('-f') && c.stdin.toString().includes('REVOKE'));
+    expect(regrants).toBeGreaterThan(restore);
   });
 
   it('AUT-31-AC3: una migración que el código no tiene aborta como no apta; una de menos migra y sigue', async () => {
