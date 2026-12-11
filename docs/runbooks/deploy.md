@@ -20,6 +20,7 @@ El catálogo completo, con reglas y defaults, está en `.env.example`. Las que c
 | `MAIL_DELIVERY` | **Obligatoria**: `live` en producción real, `sandbox` en un staging con `NODE_ENV=production` |
 | `MAIL_SMTP_URL`, `MAIL_FROM` | Ver (b) |
 | `OIDC_LOGOUT_UI` | `portal` (default) |
+| `LOGIN_IP_LIMIT`, `SIGNUP_IP_LIMIT`, `SIGNUP_VERIFY_IP_LIMIT`, `RECOVERY_IP_LIMIT`, `RECOVERY_VERIFY_IP_LIMIT`, `REQUEST_LIMIT_PER_MIN` | **No copiar los del staging**: ahí valen 100000 (todo entra por un solo gateway, `ops/staging/compose.yaml`) y dejarían los frenos por IP apagados. En producción, sin definir (defaults de `.env.example`) o con el valor calibrado |
 
 La contraseña del superusuario de Postgres y las del rol dueño (`nexo_auth_owner`) viven solo en el contenedor de la base y en el one-shot de migrar; el servicio recibe únicamente `DATABASE_URL` con `nexo_auth_app`. El servicio nunca migra y nunca imprime valores de config: un error nombra el campo (`/OIDC_JWKS`), no el valor.
 
@@ -42,7 +43,7 @@ La contraseña del superusuario de Postgres y las del rol dueño (`nexo_auth_own
 3. **Servicio:** `node src/server.ts` (rolling o recreate). `/readyz` da 503 hasta que todas las migraciones del código estén
    aplicadas: un deploy con el esquema atrasado no recibe tráfico. `/livez` y `/readyz` no se exponen afuera (Caddy responde 404).
 
-**Rollback:** volver al tag anterior. Las migraciones son expand-contract, así que el código anterior corre con el esquema nuevo
+**Rollback:** volver al tag anterior. Con la migración `purge_audit_events` aplicada, el código anterior hace `DELETE` directo de `audit_events` y recibe `42501` (la app ya no tiene ese permiso): la retención de auditoría queda pausada (el log `cleanup.done` informa el error) hasta volver a subir la versión nueva; lo demás sigue andando. Las migraciones son expand-contract, así que el código anterior corre con el esquema nuevo
 (migraciones de más en la base no frenan `/readyz`). Nunca se baja una migración en producción sin una nota de rollback escrita en su issue.
 
 ## d) Primera puesta en marcha
@@ -64,6 +65,9 @@ La contraseña del superusuario de Postgres y las del rol dueño (`nexo_auth_own
 - `https://<dominio>/oidc/.well-known/openid-configuration` con el `issuer` exacto; `/login/abc` lo sirve el Portal con CSP y HSTS;
   `/livez` y `/readyz` desde afuera dan 404.
 - Registrarse o pedir un código a una dirección real: llega (con `live`) y el flujo termina.
+- **Freno por IP (429):** repetir `POST /v1/portal/sessions` (login fallido) desde una IP pública hasta superar `LOGIN_IP_LIMIT` y comprobar el `429 RATE_LIMITED` con `Retry-After`; esperar a que venza la ventana. Si no llega nunca, los `*_IP_LIMIT` de producción quedaron con los valores del staging. Con `ops/staging/compose.yaml` no se puede verificar (están en 100000).
+- **Permisos del rol de la app:** como `nexo_auth_app`, `DELETE FROM audit_events` y `INSERT INTO pgmigrations ...` deben dar `permission denied` (migración `purge_audit_events` + `grants.sql`).
+- **Edge:** `curl -sI https://<dominio>/oidc/.well-known/openid-configuration` trae `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` y `Content-Security-Policy: frame-ancestors 'none'`.
 - **IP auditada:** hacer un login fallido desde una red conocida y comprobar con SQL (`SELECT host(ip) FROM audit_events ORDER BY occurred_at DESC LIMIT 1`)
   que `ip` es esa IP pública, no la del edge ni la del gateway. Si sale la del edge, `TRUSTED_PROXIES` o el edge están mal.
 

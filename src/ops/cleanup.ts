@@ -32,20 +32,24 @@ export type CleanupResult = {
 
 const GRACE = "interval '1 day'";
 
-// `$1` es `now`; `$2` los días de retención (solo audit_events).
-const WHERE: Record<CleanupTable, string> = {
+// `$1` es `now`. `audit_events` no está: se purga con la función de abajo (`$2` = días de retención).
+const WHERE: Record<Exclude<CleanupTable, 'audit_events'>, string> = {
   oidc_payloads: `expires_at < $1::timestamptz - ${GRACE}`,
   signup_challenges: `expires_at < $1::timestamptz - ${GRACE}`,
   // AUT-29: un token vivo (sin consumir ni invalidar) vence por `expires_at`; con el día de gracia nunca se borra uno vigente.
   password_recovery_tokens: `expires_at < $1::timestamptz - ${GRACE}`,
   login_throttle: 'tat < $1::timestamptz',
   sso_sessions: "coalesce(revoked_at, absolute_expires_at) < $1::timestamptz - interval '30 days'",
-  audit_events: "occurred_at < $1::timestamptz - make_interval(days => $2::int)",
 };
+
+// B2: la app no tiene DELETE sobre `audit_events`; la función del dueño (migración 1796320143294) borra solo lo vencido y
+// aplica además un piso de 7 días con el reloj de la base.
+const AUDIT_PURGE_SQL = "SELECT purge_audit_events($1::timestamptz - make_interval(days => $2::int), $3::int) AS n";
 
 export const runCleanup = async (db: Queryable, now: Date, limits: CleanupLimits): Promise<CleanupResult> => {
   const started = Date.now();
-  const batch = limits.batchSize ?? 1000;
+  // Tope de 10000: es el de `purge_audit_events`; un lote mayor haría que el loop corte antes de tiempo.
+  const batch = Math.min(limits.batchSize ?? 1000, 10_000);
   const deadline = started + (limits.maxDurationMs ?? 30_000);
   const counts = Object.fromEntries(CLEANUP_TABLES.map((t) => [t, 0])) as Record<CleanupTable, number>;
   const errors: CleanupResult['errors'] = [];
@@ -54,12 +58,13 @@ export const runCleanup = async (db: Queryable, now: Date, limits: CleanupLimits
     if (limits.signal?.aborted) break;
     const params: unknown[] = table === 'audit_events' ? [now, limits.auditRetentionDays, batch] : [now, batch];
     const limit = table === 'audit_events' ? '$3' : '$2';
-    const sql = `DELETE FROM ${table} WHERE ctid IN (SELECT ctid FROM ${table} WHERE ${WHERE[table]} LIMIT ${limit}::int)`;
+    const sql = table === 'audit_events' ? AUDIT_PURGE_SQL : `DELETE FROM ${table} WHERE ctid IN (SELECT ctid FROM ${table} WHERE ${WHERE[table as keyof typeof WHERE]} LIMIT ${limit}::int)`;
     try {
       while (Date.now() < deadline && !limits.signal?.aborted) {
-        const { rowCount } = await db.query(sql, params);
-        counts[table] += rowCount ?? 0;
-        if ((rowCount ?? 0) < batch) break;
+        const result = await db.query(sql, params);
+        const deleted = table === 'audit_events' ? Number((result.rows[0] as { n: number | string } | undefined)?.n ?? 0) : (result.rowCount ?? 0);
+        counts[table] += deleted;
+        if (deleted < batch) break;
       }
     } catch (error) {
       errors.push({ table, error: describeDbError(error) });

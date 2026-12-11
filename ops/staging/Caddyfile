@@ -50,6 +50,11 @@
 
 	@auth path /oidc/* /v1/*
 	handle @auth {
+		# Anti-framing y nosniff para las respuestas de Auth (páginas de error de oidc-provider, form de logout, JSON de /v1).
+		# `?` = solo si Auth no la puso; las del Portal viven en el `handle` de abajo y no se tocan.
+		header ?X-Content-Type-Options nosniff
+		header ?X-Frame-Options DENY
+		header ?Content-Security-Policy "frame-ancestors 'none'"
 		reverse_proxy auth:3100 {
 			health_uri /readyz
 			health_interval 5s

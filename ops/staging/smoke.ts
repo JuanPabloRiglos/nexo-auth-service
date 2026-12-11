@@ -87,6 +87,17 @@ await check('/v1/portal/interactions/abc da el 404 JSON de Auth', async () => {
   assert.match(String(res.headers['x-request-id']), /^req_[0-9a-f]{32}$/);
 });
 
+await check('respuestas de Auth con anti-framing y nosniff (/oidc y /v1); las del Portal no las pisa Auth', async () => {
+  const auth = [await request('/oidc/.well-known/openid-configuration'), await request('/v1/portal/interactions/abc'), await request('/oidc/auth?client_id=x&redirect_uri=https%3A%2F%2Fno.example%2Fcb&response_type=code')];
+  for (const res of auth) {
+    assert.equal(res.headers['x-frame-options'], 'DENY');
+    assert.equal(res.headers['x-content-type-options'], 'nosniff');
+    assert.equal(res.headers['content-security-policy'], "frame-ancestors 'none'");
+  }
+  // El Portal conserva su propia CSP (no la de Auth).
+  assert.match(String((await request('/login/abc')).headers['content-security-policy'] ?? ''), /default-src 'self'/);
+});
+
 await check('/livez y /readyz desde afuera -> 404', async () => {
   for (const path of ['/livez', '/readyz']) assert.equal((await request(path)).status, 404, path);
 });

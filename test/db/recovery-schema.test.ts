@@ -86,7 +86,7 @@ describe('migración password-recovery (AUT-29 D1)', () => {
   it('AUT-29-AC1: el down deja el esquema como antes (sin tabla, sin scopes ni acciones nuevas) y el up lo restituye', async () => {
     const tables = () => client.query("SELECT to_regclass('password_recovery_tokens') AS t");
     expect((await tables()).rows[0].t).not.toBeNull();
-    await db.migrate('down'); // solo password-recovery
+    await db.migrate('down', 2); // la purga de auditoría (hardening) y luego password-recovery
     expect((await tables()).rows[0].t).toBeNull();
     expect(await pgCode(() => throttle('recovery_ip'))).toBe('23514');
     expect(await pgCode(() => audit('auth.recovery.requested'))).toBe('23514');

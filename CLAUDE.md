@@ -83,3 +83,4 @@ repo son la verdad técnica.
 - El request ID lo genera siempre el servicio (`req_` + 32 hex).
 - ADRs en `docs/adr/`, serie `AUTH-NNN` (hoy `AUTH-001` a `AUTH-013`). Antes de escribir uno,
   verificar que el número esté libre en `main` y en las demás ramas.
+- Hardening (B1-B4 de `docs/seguridad/2026-12-10-pruebas-seguridad.md`): `nexo_auth_app` no tiene `DELETE` en `audit_events` ni escritura en `pgmigrations`. La retención de la auditoría pasa por `purge_audit_events` (migración `1796320143294`, `SECURITY DEFINER`, piso de 7 días con el reloj de la base) y `runCleanup` la llama; `grants.sql` (también tras `pg_restore`) y la migración hacen los REVOKE (grants.sql corre antes de migrar). El Caddyfile pone anti-framing y `nosniff` en las respuestas de Auth. Si agregás otra tabla que la app no deba borrar, repetí el patrón.

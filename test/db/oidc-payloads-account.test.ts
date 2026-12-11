@@ -24,7 +24,7 @@ describe('migración oidc-payloads-account (AUT-18 D2)', () => {
 
   it('AUT-18-AC5: el backfill toma accountId de la raíz, de session y de result.login; ReplayDetection queda NULL; el down quita todo', async () => {
     await client.query('TRUNCATE oidc_payloads');
-    await db.migrate('down', 4); // Primero AUT-29, AUT-28, AUT-22 (console-apps), luego esta.
+    await db.migrate('down', 5); // Primero la función de purga de auditoría (hardening), AUT-29, AUT-28, AUT-22 (console-apps), luego esta.
     expect(await index()).toBeUndefined();
     const insert = (kind: string, name: string, payload: object) =>
       client.query('INSERT INTO oidc_payloads (kind, id_hash, payload, expires_at) VALUES ($1, $2, $3, now() + interval \'1 hour\')', [
@@ -47,7 +47,7 @@ describe('migración oidc-payloads-account (AUT-18 D2)', () => {
     const del = await client.query("DELETE FROM oidc_payloads WHERE account_id = 'u-B'");
     expect(del.rowCount).toBe(1);
     expect(await index()).toMatch(/WHERE \(?account_id IS NOT NULL/);
-    await db.migrate('down', 4); // Primero AUT-29, AUT-28, AUT-22 (console-apps), luego esta.
+    await db.migrate('down', 5); // Primero la función de purga de auditoría (hardening), AUT-29, AUT-28, AUT-22 (console-apps), luego esta.
     expect((await client.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'oidc_payloads' AND column_name = 'account_id'")).rowCount).toBe(0);
     expect(await index()).toBeUndefined();
     await db.migrate('up');

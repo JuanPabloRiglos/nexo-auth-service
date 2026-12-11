@@ -314,6 +314,10 @@ describe('AUT-31 drill: backup, restore y reapertura', () => {
     expect((await asApp.query('SELECT count(*)::int AS n FROM users')).rows[0].n).toBe(ctx.counts.users);
     // AC6: lo posterior al backup no está en la base restaurada (solo en los logs capturados).
     expect((await asApp.query("SELECT count(*)::int AS n FROM audit_events WHERE action IN ('auth.user.suspended', 'auth.recovery.completed')")).rows[0].n).toBe(0);
+    // Hardening B2/B3: tras pg_restore --no-privileges, restore.ts reaplica grants.sql y la app no borra auditoría ni escribe pgmigrations.
+    for (const sql of ['DELETE FROM audit_events WHERE false', 'DELETE FROM pgmigrations WHERE false']) {
+      await expect(asApp.query(sql)).rejects.toMatchObject({ code: '42501' });
+    }
     await asApp.end();
   });
 
