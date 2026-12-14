@@ -49,7 +49,7 @@ En el server: `AUTH_TAG=<sha> PORTAL_TAG=<sha> docker compose -f ops/prod/compos
 orden (`depends_on`). El one-shot `migrate` recibe SOLO `MIGRATIONS_DATABASE_URL` (no la config del servicio).
 
 1. **Migrar** (el único paso con `MIGRATIONS_DATABASE_URL`; la contraseña de superusuario no entra al contenedor): `node node_modules/node-pg-migrate/bin/node-pg-migrate.js up --migrations-dir migrations --migration-file-language sql --database-url-var MIGRATIONS_DATABASE_URL`
-   (script `db:migrate:deploy`) con la imagen nueva y el entorno del servicio más `MIGRATIONS_DATABASE_URL`.
+   (script `db:migrate:deploy`) con la imagen nueva y solo `MIGRATIONS_DATABASE_URL` (AUT-33 D4: no necesita la config del servicio).
 2. **`account-setup`:** `node src/cli/account-setup.ts` (deja listo el client de la consola; idempotente).
 3. **Servicio:** `node src/server.ts` (rolling o recreate). `/readyz` da 503 hasta que todas las migraciones del código estén
    aplicadas: un deploy con el esquema atrasado no recibe tráfico. `/livez` y `/readyz` no se exponen afuera (Caddy responde 404).

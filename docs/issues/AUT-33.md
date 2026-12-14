@@ -39,7 +39,7 @@ la tenía y `auth` no pasaba `loadConfig`. El smoke no ejercitaba la limpieza.
 | ID | Criterio | Evidencia |
 |----|----------|-----------|
 | AC1 | `pnpm prod:check` pasa con el compose y las plantillas. | `prod check: OK` |
-| AC2 | El chequeo rompe con cada regresión: credencial del dueño o de postgres o `BACKUP_*` en auth/setup, config del servicio en migrate, `DATABASE_URL` en portal o db, puerto en `0.0.0.0` o sin `host_ip`, puerto en auth, `TRUSTED_PROXIES` con la subred, `MAIL_DELIVERY=sandbox`, límites por IP, falta `PII_HASH_KEY`, vuelven Caddy o Mailpit, db en edge, edge no externa, interna con salida, sin alias, imagen fija, sin `pull_policy`, sin `read_only`, sin healthcheck, sin restart, migrate con restart; una plantilla con valor (sin repetirlo en el mensaje), clave faltante o en el archivo equivocado; y compose sin `AUTH_TAG` o `PORTAL_TAG`. | `test/unit/prod-compose.test.ts` (29 casos) y `runProdCheck` |
+| AC2 | El chequeo rompe con cada regresión: credencial del dueño o de postgres o `BACKUP_*` en auth/setup, config del servicio en migrate, `DATABASE_URL` en portal o db, puerto en `0.0.0.0` o sin `host_ip`, puerto en auth, `TRUSTED_PROXIES` con la subred, `MAIL_DELIVERY=sandbox`, límites por IP, falta `PII_HASH_KEY`, vuelven Caddy o Mailpit, db en edge, edge no externa, interna con salida, sin alias, imagen fija, sin `pull_policy`, sin `read_only`, sin healthcheck, sin restart, migrate con restart, un servicio con `profiles`, `privileged`, `cap_add`, montar `/etc/nexo`; una plantilla con valor (sin repetirlo en el mensaje), clave faltante o en el archivo equivocado; y compose sin `AUTH_TAG` o `PORTAL_TAG`. | `test/unit/prod-compose.test.ts` (33 casos) y `runProdCheck` |
 | AC3 | Ensayo en la PC del compose de producción con secretos descartables (`NEXO_ENV_DIR` temporal), la red `edge` creada como en el README y las imágenes `local`: `up --wait` deja db, auth y portal healthy y migrate y setup terminados; discovery 200 con el issuer desde `172.30.0.2`; `403 UNTRUSTED_PEER` desde otra IP de `edge`; Portal por `nexo-portal`; `127.0.0.1:5439` responde; `nexo-auth-db-1` existe; el entorno de cada contenedor sin claves ajenas; la limpieza como `nexo_auth_app` sin errores; migrate no resuelve `nexo-auth` (no ve `edge`). Todo bajado y borrado después (`down -v`, red y temporales). | 12/12 `ok` (ver Progreso) |
 | AC4 | Un staging sin `PII_HASH_KEY` recibe la clave en `staging:up` sin tocar el resto; si falta una clave atada a la base, error con `reset` y nada escrito. | `test/unit/staging-env.test.ts`; en el staging real el archivo de auth pasó de 784 a 841 bytes y `auth` quedó healthy |
 | AC5 | Smoke del staging con la limpieza. | ver Progreso: 11 de 12 `ok` |
@@ -58,12 +58,13 @@ la tenía y `auth` no pasaba `loadConfig`. El smoke no ejercitaba la limpieza.
   contenedor (`ops/staging/README.md`, "Un staging viejo"). Consecuencia: el staging de ese worktree ya no conecta, y el usuario
   sembrado conserva la contraseña de aquel worktree, así que el chequeo de login real del smoke da 401. El volumen ya tenía la
   migración del hardening aplicada. No se borró ningún volumen: para el smoke 12/12 hace falta `reset`, decisión de Juan.
+- **Revisión, ciclo 1:** `docker compose config` omite los servicios con perfil inactivo; un servicio con `profiles` y un puerto en `0.0.0.0` pasaba el chequeo. Ahora se renderiza con `--profile '*'` y `checkCompose` rechaza `profiles`, `privileged`, `cap_add`, `network_mode` y montar `/etc/nexo`. Además: `--ip-range` en el comentario del compose, (c).1 de `deploy.md` alineado con D4 y `BACKUP_PG_CONTAINER`/`BACKUP_PG_PORT=5439` documentados en `ops/prod/README.md`. Queda fuera (RECOMENDADO): validar los archivos reales de `/etc/nexo` en el server (hoy se validan las plantillas).
 - `docs/runbooks/deploy.md` (b.2) decía subir "el mismo `ops/staging/Caddyfile`, sin editarlo": en el VPS el edge es el Caddy
   compartido y el bloque de Auth se porta, con las cabeceras de B1.
 
 ## 📈 Progreso
 
-- `pnpm prod:check` → `prod check: OK`. Tests nuevos: `prod-compose` 29/29, `staging-env` 4/4.
+- `pnpm prod:check` → `prod check: OK`. Tests nuevos: `prod-compose` 33/33, `staging-env` 4/4.
 - Ensayo del compose de producción (AC3): 12/12 `ok`, `prod boot: OK`; no quedó nada (contenedores, volumen `nexo-auth_*`, red `edge`).
 - Staging (AC5), imagen `nexo-auth-service:local` reconstruida desde esta rama y `nexo-auth-portal:local` existente: `staging:up`
   agregó `PII_HASH_KEY` y quedó todo healthy; `staging:seed` sin cambios (`existing`); `staging:smoke`: 11 `ok` (discovery,

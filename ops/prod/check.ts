@@ -57,6 +57,11 @@ export type ComposeService = {
   read_only?: boolean;
   cap_drop?: string[];
   security_opt?: string[];
+  profiles?: string[];
+  privileged?: boolean;
+  cap_add?: string[];
+  network_mode?: string;
+  volumes?: { source?: string; target?: string }[];
 };
 export type ComposeConfig = {
   services: Record<string, ComposeService>;
@@ -72,6 +77,14 @@ export const checkCompose = (config: ComposeConfig, tags: { auth: string; portal
   if (names.join(',') !== EXPECTED_SERVICES.join(',')) problems.push(`servicios: se esperaban ${EXPECTED_SERVICES.join(', ')} y hay ${names.join(', ')}`);
 
   for (const [name, service] of Object.entries(services)) {
+    // Un servicio con perfil no lo ve `up` normal pero sí `--profile x up`: no se admiten (el render usa `--profile '*'`).
+    if ((service.profiles ?? []).length > 0) problems.push(`${name} declara profiles (no se admiten en producción)`);
+    if (service.privileged) problems.push(`${name}: privileged no se admite`);
+    if ((service.cap_add ?? []).length > 0) problems.push(`${name}: cap_add no se admite`);
+    if (service.network_mode) problems.push(`${name}: network_mode no se admite`);
+    for (const volume of service.volumes ?? []) {
+      if (/(^|[\\/])etc[\\/]nexo([\\/]|$)/.test(volume.source ?? '')) problems.push(`${name} monta el directorio de secretos del host`);
+    }
     // Puertos: solo db, solo loopback.
     for (const port of service.ports ?? []) {
       if (name !== 'db') problems.push(`${name} publica un puerto (solo db puede, en 127.0.0.1)`);
@@ -176,7 +189,7 @@ const readTemplates = (): Record<string, string> =>
     }
   }).filter((entry): entry is [string, string] => entry[1] !== undefined));
 
-// `docker compose config` con las plantillas copiadas a un temporal (NEXO_ENV_DIR). Devuelve el exit code y el JSON.
+// `docker compose config` (con TODOS los perfiles: sin `--profile '*'` omite los servicios con perfil) con las plantillas copiadas a un temporal (NEXO_ENV_DIR). Devuelve el exit code y el JSON.
 const renderCompose = (tags: { auth?: string; portal?: string }): { code: number; config?: ComposeConfig; stderr: string } => {
   const dir = mkdtempSync(join(tmpdir(), 'nexo-prod-check-'));
   try {
@@ -186,7 +199,7 @@ const renderCompose = (tags: { auth?: string; portal?: string }): { code: number
     delete env.PORTAL_TAG;
     if (tags.auth) env.AUTH_TAG = tags.auth;
     if (tags.portal) env.PORTAL_TAG = tags.portal;
-    const r = spawnSync('docker', ['compose', '-f', COMPOSE_FILE, 'config', '--format', 'json'], { encoding: 'utf8', env });
+    const r = spawnSync('docker', ['compose', '-f', COMPOSE_FILE, '--profile', '*', 'config', '--format', 'json'], { encoding: 'utf8', env });
     const code = r.status ?? 1;
     return { code, stderr: r.stderr ?? '', ...(code === 0 ? { config: JSON.parse(r.stdout) as ComposeConfig } : {}) };
   } finally {

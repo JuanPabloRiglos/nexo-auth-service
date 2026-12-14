@@ -14,7 +14,9 @@
 name: nexo-auth
 
 networks:
-  # La crea el host una sola vez (`docker network create --subnet 172.30.0.0/24 edge`); la comparten todos los proyectos.
+  # La crea el host una sola vez y la comparten todos los proyectos:
+  #   docker network create --subnet 172.30.0.0/24 --ip-range 172.30.0.128/25 edge
+  # `--ip-range` es obligatorio: deja 172.30.0.2 solo para el Caddy (si no, otro contenedor puede tomarla y ser "proxy confiable").
   edge:
     external: true
   # Base, migración y setup: sin salida a internet ni a `edge`.

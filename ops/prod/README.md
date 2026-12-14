@@ -35,6 +35,11 @@ archivo con el editor, nunca con `echo`). Las contraseñas de `auth-db.env` se u
 
 **No correr `docker compose config` sin `--quiet` en el server:** imprime los valores de los `env_file`.
 
+**Backup y restore** (`pnpm ops:backup` / `ops:restore` desde el checkout del host, `docs/runbooks/backup-restore.md`): sus
+variables `BACKUP_*`/`RESTORE_*` no van en ningún archivo de los contenedores sino en `/etc/nexo/auth-backup.env` (mismos
+permisos, enlazado como `.env.backup` del checkout). Contra este compose: `BACKUP_PG_CONTAINER=nexo-auth-db-1`,
+`BACKUP_PG_HOST=127.0.0.1` y `BACKUP_PG_PORT=5439` (el default del script es 5432).
+
 ## Red `edge` (la crea el host, una vez)
 
 ```sh

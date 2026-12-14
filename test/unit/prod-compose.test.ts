@@ -75,6 +75,10 @@ describe('checkCompose (AUT-33)', () => {
     ['auth sin read_only', (c: ComposeConfig) => { c.services.auth!.read_only = false; }, /auth: falta read_only/],
     ['auth sin healthcheck', (c: ComposeConfig) => { delete c.services.auth!.healthcheck; }, /auth: falta healthcheck/],
     ['db sin restart', (c: ComposeConfig) => { delete c.services.db!.restart; }, /db: restart/],
+    ['un servicio con perfil', (c: ComposeConfig) => { c.services.auth!.profiles = ['debug']; }, /auth declara profiles/],
+    ['auth privileged', (c: ComposeConfig) => { c.services.auth!.privileged = true; }, /privileged/],
+    ['portal con cap_add', (c: ComposeConfig) => { c.services.portal!.cap_add = ['NET_ADMIN']; }, /cap_add/],
+    ['auth monta /etc/nexo', (c: ComposeConfig) => { c.services.auth!.volumes = [{ source: '/etc/nexo', target: '/secrets' }]; }, /directorio de secretos/],
     ['migrate se reinicia', (c: ComposeConfig) => { c.services.migrate!.restart = 'always'; }, /migrate: restart tiene que ser "no"/],
   ])('rompe si %s', (_name, fn, expected) => {
     expect(mutate(fn).join('\n')).toMatch(expected);
