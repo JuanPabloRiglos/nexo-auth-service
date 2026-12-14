@@ -85,11 +85,25 @@ Con `ops/prod/compose.yaml` el paso 1 lo hace solo `initdb.sh` en el primer arra
 - **IP auditada:** hacer un login fallido desde una red conocida y comprobar con SQL (`SELECT host(ip) FROM audit_events ORDER BY occurred_at DESC LIMIT 1`)
   que `ip` es esa IP pública, no la del edge ni la del gateway. Si sale la del edge, `TRUSTED_PROXIES` o el edge están mal.
 
+## g) CI/CD en GitHub Actions (AUT-35)
+
+`.github/workflows/ci-cd.yml` corre en cada PR y en cada push a `main` o `dev`:
+
+- **`test`**: Postgres 18.4-alpine como servicio (puerto 5437, valores descartables del runner), `pnpm install --frozen-lockfile` y `pnpm verify` (el mismo gate local, con el drill de backup, el build de la imagen y gitleaks). Si `pnpm audit` se pone rojo por un advisory nuevo, se actualiza la dependencia; no se desactiva el paso.
+- **`deploy`**: solo si `test` pasó, el push es a `main` y la variable de repositorio `VPS_DEPLOY` vale `true`. Sin la variable queda omitido, no rojo. Hace `ssh deploy@<VPS_HOST> "<repo> <sha>"`; el server decide qué hace con eso (comando forzado y `deploy-dispatch`, guía de despliegue 9.4).
+
+**Prender el deploy** (cuando exista el VPS y su lado servidor):
+
+1. GitHub, Settings, Secrets and variables, Actions, pestaña **Secrets**: `VPS_HOST` (host o IP), `VPS_SSH_KEY` (llave privada ed25519 del usuario `deploy`, entera) y `VPS_KNOWN_HOSTS` (salida de `ssh-keyscan <host>`, **verificada contra la huella del server** antes de cargarla).
+2. Pestaña **Variables**: `VPS_DEPLOY` = `true`. Para apagarlo, borrar la variable o cambiarle el valor.
+3. En el server, la llave pública va en `authorized_keys` con comando forzado (nunca una shell).
+
+Los secrets viven solo en GitHub y en el server, nunca en el repo ni en el workflow. Los runs se agrupan por rama o PR (un push nuevo a un PR cancela el run viejo; en `main` y `dev` no se cancela nada) y los deploys van de a uno y nunca se cortan a medias.
+
 ## f) Deuda conocida
 
 | Deuda | Cuándo |
 |---|---|
-| CI en GitHub (hoy el gate es `pnpm verify`, local) | Cuando haya remoto |
 | Escaneo de la imagen (Trivy) | Con CI |
 | Recalibrar `LOGIN_*`, `SIGNUP_*` y `REQUEST_LIMIT_PER_MIN` con tráfico real | Después del primer mes |
 | Réplicas múltiples de Auth (el freno grueso por IP es en memoria) | Si hace falta escalar |

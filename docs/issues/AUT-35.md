@@ -1,0 +1,65 @@
+# AUT-35 · CI/CD en GitHub Actions
+
+<!-- Issue de la tanda "Auth listo para producción". No es una spec del pipeline. Fecha: 2026-12-14. Rama:
+feat/AUT-35-ci, sacada de `dev`. Lo pidió Juan: sección 9 de GUIA-DE-DESPLIEGUE.md ("CI/CD automático desde `main`"). -->
+
+**Lo implementa:** ops. **Trazabilidad:** AUT-30 D11 (el gate local `pnpm verify` "en lugar de CI"), AUT-31 (drill),
+AUT-33 (`prod:check`), GUIA-DE-DESPLIEGUE.md 9.3. Sin migraciones ni dependencias nuevas.
+
+## 🎯 Objetivo
+
+Que cada PR y cada push a `main`/`dev` corra el mismo gate que hoy corre Juan a mano (`pnpm verify`) en un runner de GitHub, y que
+un push a `main` con el gate en verde pueda desplegar al VPS por SSH, con el deploy **apagado por defecto** hasta que exista el VPS.
+
+**Qué había:** el repo ya tiene remoto (`origin`, GitHub). No había `.github/`. El deploy.md listaba "CI en GitHub" como deuda.
+
+## 🧭 Decisiones
+
+| ID | Decisión | Por qué |
+|----|----------|---------|
+| D1 | **Un solo workflow** `.github/workflows/ci-cd.yml` (`test` y `deploy`), `on: pull_request` y `push` a `main` y `dev`. `permissions: contents: read`. `concurrency` del workflow por ref (`ci-cd-${{ github.ref }}`), cancelando solo en `pull_request`; el job `deploy` tiene su propio grupo `deploy-${{ github.repository }}` con `cancel-in-progress: false`. | GitHub admite 1 corrida en curso + 1 pendiente por grupo y cancela la pendiente cuando entra otra: con un grupo por repo se perdería el test/deploy de un push a `main`. Por ref, los pushes a `main` y `dev` nunca se cancelan; un deploy en curso nunca se corta ni se pisa con otro. |
+| D2 | **`test` corre `pnpm verify` entero**, sin separar pasos. | El supuesto de la guía ("¿corre `verify` en un runner?") se verificó pieza por pieza, ver tabla abajo: todo corre en `ubuntu-24.04`. Una sola fuente del gate (el mismo comando local y en CI) evita que se desfasen. |
+| D3 | **Postgres como `services:`** `postgres:18.4-alpine` (la misma versión que prod), con `--health-cmd pg_isready` y publicado en **5437**. Usuario `nexo_auth` (superusuario: los tests crean y borran bases y roles). Valores descartables, no secretos, escritos en el workflow. | `verify` chequea el puerto 5437 fijo y el drill ubica el contenedor con `docker ps --filter publish=<puerto de TEST_DATABASE_URL>`: publicando 5437:5432 coincide sin tocar código. |
+| D4 | **Actions fijadas a la versión mayor** (`checkout@v4`, `pnpm/action-setup@v4`, `setup-node@v4`). pnpm sale de `packageManager`; Node de `.node-version`; caché de pnpm. | Mínimo pedido. Fijar por SHA queda como endurecimiento posterior (ver Fuera de alcance). |
+| D5 | **`deploy`**: `needs: test` y `if: push && refs/heads/main && vars.VPS_DEPLOY == 'true'`. `timeout-minutes` 30 en `test` y 10 en `deploy`. `ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes` (nunca pregunta ni cuelga, exige la huella cargada). Escribe `VPS_SSH_KEY` y `VPS_KNOWN_HOSTS` en `~/.ssh` y ejecuta `ssh deploy@$VPS_HOST "<repo> <sha>"`. **Todos los secrets entran por `env:`, ninguno se interpola en `run:`.** | Con `VPS_DEPLOY` sin definir el job se omite (queda "skipped", no rojo). Un secret interpolado en `run:` se pega en el script antes de ejecutarlo (inyección y logs); por `env` llega como variable. El servidor limita lo que la llave puede hacer con el comando forzado (guía 9.4). |
+| D6 | **`test/unit/ci-workflow.test.ts`**: chequeo por texto (el repo no tiene parser YAML y no se agrega uno) de disparadores, permisos, `cancel-in-progress`, Postgres/puerto/`pnpm verify`, condición del deploy, secrets solo por `env` y actions con versión mayor. | Mismo espíritu que `prod-compose.test.ts`: que una edición descuidada rompa un test. |
+
+## 🔎 ¿Corre `pnpm verify` en un runner de GitHub?
+
+| Paso de `verify` | Necesita | En `ubuntu-24.04` |
+|---|---|---|
+| typecheck, lint | Node + pnpm | sí |
+| test (unit, integration, db) | Postgres en 127.0.0.1:5437 con superusuario, `TEST_DATABASE_URL` | sí, con el `services: postgres` (D3); la variable va en `env` del job |
+| drill de backup y restore | el mismo Postgres **y** `docker exec` sobre su contenedor | sí: el runner trae Docker y el contenedor del service es visible para `docker ps` |
+| prod:check | `docker compose config` | sí (Docker Compose v2 viene en el runner) |
+| docker build, chequeos de la imagen | Docker | sí |
+| gitleaks | `docker run` de una imagen fijada por digest | sí (baja de Docker Hub) |
+| pnpm audit --prod | red | sí; **puede ponerse rojo por un advisory nuevo sin que cambie el código**: se arregla actualizando o con una decisión explícita, no desactivándolo en silencio |
+
+Nada se separó. Lo único que no se pudo confirmar sin correrlo en GitHub: que el drill funcione con el contenedor de `services`
+(ver Progreso).
+
+## 🧪 Criterios de aceptación
+
+| ID | Criterio | Evidencia |
+|----|----------|-----------|
+| AC1 | Dispara en `pull_request` y `push` a `main`/`dev`; `contents: read`; concurrency por ref (cancela solo en PR) y grupo propio del deploy sin cancelar. | `test/unit/ci-workflow.test.ts` |
+| AC2 | `test` levanta Postgres 18.4-alpine en 5437 con healthcheck y corre `pnpm install --frozen-lockfile` y `pnpm verify`. | ídem; `pnpm verify` local |
+| AC3 | `deploy` solo en push a `main`, con `VPS_DEPLOY == 'true'` y después de `test`. | ídem |
+| AC4 | Los secrets (`VPS_HOST`, `VPS_SSH_KEY`, `VPS_KNOWN_HOSTS`) solo entran por `env`; ningún valor en archivos. | ídem (mutación comprobada: interpolar un secret en `run:` rompe el test) |
+| AC5 | Toda action con versión mayor. | ídem |
+| AC6 | El workflow pasa `actionlint` (incluye shellcheck de los `run:`). | `rhysd/actionlint` por Docker: sin hallazgos |
+
+## 📈 Progreso
+
+- Workflow, test y docs escritos. `actionlint` sin hallazgos (un SC2029 informativo del `ssh` se silencia con un comentario: la
+  expansión del lado cliente es lo buscado). `ci-workflow.test.ts` 5/5; con un secret interpolado en `run:` el AC4 falla.
+- Verificación local del gate: ver el reporte de entrega (resultado de `pnpm verify`).
+
+## 🚫 Fuera de alcance
+
+- Fijar las actions por SHA y Dependabot para actualizarlas (RECOMENDADO).
+- Escaneo de la imagen con Trivy (sigue en la deuda de `deploy.md`).
+- El script de deploy del lado del servidor y el `authorized_keys` con comando forzado (guía 9.4, "A CONSTRUIR").
+- Crear el VPS, los secrets y la variable `VPS_DEPLOY` en GitHub: lo hace Juan, ver `docs/runbooks/deploy.md`.
+- Que `main` exija el check en verde (branch protection): ajuste de GitHub de Juan.
