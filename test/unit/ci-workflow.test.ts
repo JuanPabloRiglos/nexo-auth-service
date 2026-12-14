@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 // AUT-35: el workflow de CI no tiene parser YAML en el repo; se chequean por texto las reglas que no pueden romperse.
-const workflow = readFileSync(new URL('../../.github/workflows/ci-cd.yml', import.meta.url), 'utf8');
+const workflow = readFileSync(new URL('../../.github/workflows/ci-cd.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const lines = workflow.split('\n');
 
 describe('ci-cd.yml (AUT-35)', () => {
