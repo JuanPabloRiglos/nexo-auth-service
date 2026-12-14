@@ -120,6 +120,24 @@ await check('mínimo privilegio: el entorno de auth y portal no trae credenciale
   }
 });
 
+await check('limpieza (AUT-32) como nexo_auth_app con el grants.sql endurecido: sin errores, auditoría por purge_audit_events', async () => {
+  // Misma imagen, mismo entorno y mismo rol que el servicio: `node src/cli/cleanup.ts` dentro del contenedor `auth`.
+  const run = spawnSync('docker', ['compose', '-p', PROJECT, 'exec', '-T', 'auth', 'node', 'src/cli/cleanup.ts'], { encoding: 'utf8' });
+  assert.equal(run.status, 0, `cleanup salió con ${run.status}: ${(run.stderr ?? '').trim().split(String.fromCharCode(10)).pop()}`);
+  const result = JSON.parse(run.stdout) as { errors: unknown[]; counts: Record<string, number> };
+  assert.deepEqual(result.errors, [], 'la limpieza informó errores');
+  assert.ok('audit_events' in result.counts, 'la limpieza no pasó por audit_events');
+  // Y el rol de la app sigue sin poder borrar auditoría ni escribir el historial de migraciones (B2, B3).
+  const client = new pg.Client({ connectionString: process.env.STAGING_HOST_DATABASE_URL });
+  await client.connect();
+  try {
+    await assert.rejects(client.query('DELETE FROM audit_events WHERE false'), (e: { code?: string }) => e.code === '42501');
+    await assert.rejects(client.query("INSERT INTO pgmigrations (name, run_on) VALUES ('x', now())"), (e: { code?: string }) => e.code === '42501');
+  } finally {
+    await client.end();
+  }
+});
+
 const authorize = (): Promise<Res> =>
   request('/oidc/auth?' + new URLSearchParams({
     client_id: 'brujula-dev', response_type: 'code', scope: 'openid email api',

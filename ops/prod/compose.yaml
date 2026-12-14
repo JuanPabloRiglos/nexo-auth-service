@@ -1,0 +1,151 @@
+# Producción de NEXO Auth + Portal (AUT-33). Derivado de ops/staging/compose.yaml SIN Caddy ni Mailpit: el edge es el Caddy
+# compartido del host (/srv/caddy-entrada, IP fija 172.30.0.2 en la red externa `edge`) y el correo sale por el SMTP real.
+# Guía: ops/prod/README.md. Validación estática: `pnpm prod:check` (también corre en `pnpm verify`).
+#
+#   AUTH_TAG=<sha> PORTAL_TAG=<sha> docker compose -f ops/prod/compose.yaml up -d
+#
+# Los dos tags son OBLIGATORIOS (deploy por sha; nunca `latest` ni `local`). Los secretos viven en archivos del host
+# (`${NEXO_ENV_DIR:-/etc/nexo}`, root:deploy 640), uno por contenedor (mínimo privilegio, AUT-30):
+#   auth.env          auth y setup: config del servicio, DATABASE_URL del rol app
+#   auth-migrate.env  SOLO migrate: MIGRATIONS_DATABASE_URL (rol dueño del esquema)
+#   auth-db.env       SOLO db: contraseña del superusuario y las de los dos roles (initdb.sh las usa en el primer arranque)
+# Plantillas sin valores: ops/prod/env/*.example. NO correr `docker compose config` sin `--quiet` en el server: imprime los
+# valores de los env_file.
+name: nexo-auth
+
+networks:
+  # La crea el host una sola vez y la comparten todos los proyectos:
+  #   docker network create --subnet 172.30.0.0/24 --ip-range 172.30.0.128/25 edge
+  # `--ip-range` es obligatorio: deja 172.30.0.2 solo para el Caddy (si no, otro contenedor puede tomarla y ser "proxy confiable").
+  edge:
+    external: true
+  # Base, migración y setup: sin salida a internet ni a `edge`.
+  interna:
+    internal: true
+  # Solo para publicar 127.0.0.1:5439 (backup y restore desde el host): un contenedor que está únicamente en una red
+  # `internal` no publica puertos. Nadie más se conecta a esta red.
+  db-host: {}
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs:
+    - /tmp
+  init: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  db:
+    image: postgres:18.4-alpine
+    environment:
+      POSTGRES_USER: nexo_admin
+      POSTGRES_DB: nexo_auth
+    # POSTGRES_PASSWORD, NEXO_AUTH_OWNER_PASSWORD y NEXO_AUTH_APP_PASSWORD: solo este contenedor los ve.
+    env_file: ${NEXO_ENV_DIR:-/etc/nexo}/auth-db.env
+    volumes:
+      # Postgres 18 guarda los datos en /var/lib/postgresql/<versión>: se monta el padre, no `.../data`.
+      - nexo_auth_pgdata:/var/lib/postgresql
+      - ../staging/initdb.sh:/docker-entrypoint-initdb.d/10-nexo.sh:ro
+      - ../db:/opt/nexo-db:ro
+    ports:
+      # Solo loopback del host: `pnpm ops:backup` usa `docker exec`, `pnpm ops:restore` además conecta por acá.
+      - "127.0.0.1:5439:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexo_admin -d nexo_auth"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+    networks: [interna, db-host]
+
+  migrate:
+    image: nexo-auth-service:${AUTH_TAG:?falta AUTH_TAG (sha de la imagen de Auth)}
+    pull_policy: never
+    command:
+      - node
+      - node_modules/node-pg-migrate/bin/node-pg-migrate.js
+      - up
+      - --migrations-dir
+      - migrations
+      - --migration-file-language
+      - sql
+      - --database-url-var
+      - MIGRATIONS_DATABASE_URL
+    # SOLO la credencial del dueño: node-pg-migrate no lee la config del servicio (ni llaves ni correo).
+    env_file: ${NEXO_ENV_DIR:-/etc/nexo}/auth-migrate.env
+    restart: "no"
+    <<: *hardening
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [interna]
+
+  setup:
+    image: nexo-auth-service:${AUTH_TAG:?falta AUTH_TAG (sha de la imagen de Auth)}
+    pull_policy: never
+    command: ["node", "src/cli/account-setup.ts"]
+    env_file: ${NEXO_ENV_DIR:-/etc/nexo}/auth.env
+    environment: &auth-env
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3100"
+      # Solo el Caddy compartido (AUTH-013 d6). Nunca la subred: cualquier contenedor de `edge` podría falsear IPs.
+      TRUSTED_PROXIES: 172.30.0.2
+      MAIL_DELIVERY: live
+      # Límites por IP: los defaults del servicio (cada IP es real). No copiar los 100000 del staging.
+    restart: "no"
+    <<: *hardening
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [interna]
+
+  auth:
+    image: nexo-auth-service:${AUTH_TAG:?falta AUTH_TAG (sha de la imagen de Auth)}
+    pull_policy: never
+    env_file: ${NEXO_ENV_DIR:-/etc/nexo}/auth.env
+    environment: *auth-env
+    healthcheck:
+      test: ["CMD", "node", "src/cli/healthcheck.ts"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+    <<: *hardening
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      setup:
+        condition: service_completed_successfully
+    networks:
+      interna: {}
+      # Alias único en la red compartida: el Caddy de entrada hace `reverse_proxy nexo-auth:3100`. `edge` también le da la
+      # salida al SMTP real (smtps 465).
+      edge:
+        aliases: [nexo-auth]
+
+  portal:
+    image: nexo-auth-portal:${PORTAL_TAG:?falta PORTAL_TAG (sha de la imagen del Portal)}
+    pull_policy: never
+    environment:
+      HOST: 0.0.0.0
+      PORT: "4321"
+    healthcheck:
+      test: ["CMD", "node", "scripts/healthcheck.mjs"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    <<: *hardening
+    networks:
+      edge:
+        aliases: [nexo-portal]
+
+volumes:
+  nexo_auth_pgdata:
