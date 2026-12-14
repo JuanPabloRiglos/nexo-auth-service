@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { ENV_AUTH, ENV_FILES, ENV_HOST, ENV_INTERPOLATION, STAGING_DIR, ensureEnvFiles } from './generate-env.ts';
+import { ENV_AUTH, ENV_FILES, ENV_HOST, ENV_INTERPOLATION, STAGING_DIR, describeEnsure, ensureEnvFiles } from './generate-env.ts';
 
 const PROJECT = 'nexo-staging';
 const COMPOSE_FILE = join(STAGING_DIR, 'compose.yaml');
@@ -35,7 +35,8 @@ const up = (): number => {
     console.error('  Auth: pnpm verify (o docker build -t nexo-auth-service:local .). Portal: pnpm verify en nexo-auth-portal (AUP-25).');
     return 1;
   }
-  if (ensureEnvFiles()) console.log('Archivos de entorno del staging creados (secretos nuevos; no se muestran).');
+  const ensured = ensureEnvFiles();
+  if (ensured.created || ensured.added.length > 0) console.log(describeEnsure(ensured));
   return compose('up', '-d', '--wait');
 };
 

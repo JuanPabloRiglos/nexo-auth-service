@@ -8,6 +8,8 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 
+import { runProdCheck } from './prod/check.ts';
+
 const raiz = join(fileURLToPath(import.meta.url), '..', '..');
 const sinRed = process.argv.includes('--sin-red');
 
@@ -71,6 +73,12 @@ await paso('test', async () => {
 await paso('drill de backup y restore', async () => {
   exigir(await postgresArriba(), 'Postgres de tests no responde en 127.0.0.1:5437: levantalo con `pnpm db:up`');
   pnpm('test:drill');
+});
+
+// AUT-33: el compose de producción (ops/prod/) renderizado por compose: entorno por contenedor, puertos solo en loopback, red edge.
+await paso('compose de producción (pnpm prod:check)', () => {
+  const problemas = runProdCheck();
+  exigir(problemas.length === 0, problemas.join('; '));
 });
 
 await paso('docker build', () => {

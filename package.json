@@ -37,6 +37,7 @@
     "db:migrate": "node --env-file=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js up --migrations-dir migrations --migration-file-language sql",
     "db:migrate:deploy": "node node_modules/node-pg-migrate/bin/node-pg-migrate.js up --migrations-dir migrations --migration-file-language sql --database-url-var MIGRATIONS_DATABASE_URL",
     "verify": "node ops/verify.ts",
+    "prod:check": "node ops/prod/check.ts",
     "staging:env": "node ops/staging/generate-env.ts",
     "staging:up": "node ops/staging/cli.ts up",
     "staging:down": "node ops/staging/cli.ts down",
