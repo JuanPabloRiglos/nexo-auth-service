@@ -54,7 +54,8 @@ Nada se separó. Lo único que no se pudo confirmar sin correrlo en GitHub: que 
 
 - Workflow, test y docs escritos. `actionlint` sin hallazgos (un SC2029 informativo del `ssh` se silencia con un comentario: la
   expansión del lado cliente es lo buscado). `ci-workflow.test.ts` 5/5; con un secret interpolado en `run:` el AC4 falla.
-- Verificación local del gate: ver el reporte de entrega (resultado de `pnpm verify`).
+- `pnpm verify` local (Postgres de `pnpm db:up`): typecheck, lint, drill, prod:check, docker build, tres chequeos de imagen, gitleaks y audit en OK; el paso `test` salió FALLA en esa corrida, que coincidió con ediciones de archivos y otros tests míos en paralelo. Repetido solo: `pnpm test` 94 archivos, 707 tests en verde. Causa de la falla única no determinada (no se guardó la salida).
+- Tras el ajuste de concurrency/timeouts/ssh: `ci-workflow.test.ts` 7/7 y `actionlint` sin hallazgos.
 
 ## 🚫 Fuera de alcance
 
