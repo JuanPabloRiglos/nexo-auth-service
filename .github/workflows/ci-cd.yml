@@ -1,0 +1,75 @@
+# AUT-35: CI del repo y deploy por SSH al VPS. Ver docs/issues/AUT-35.md y docs/runbooks/deploy.md (sección CI/CD).
+name: ci-cd
+
+on:
+  pull_request:
+  push:
+    branches: [main, dev]
+
+# Por rama/PR: un push nuevo a un PR cancela la corrida vieja de ese PR; en main y dev nunca se corta la corrida en curso
+# (si se acumulan varias, GitHub deja solo la pendiente más nueva; un grupo por repo, en cambio, perdería tests de main).
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Postgres de tests: valores descartables del runner, no son secretos. Se publica en 5437 porque `pnpm verify`
+    # espera ese puerto, y el drill de backup encuentra el contenedor por `docker ps --filter publish=5437`.
+    services:
+      postgres:
+        image: postgres:18.4-alpine
+        env:
+          POSTGRES_USER: nexo_auth
+          POSTGRES_PASSWORD: ci_only_not_a_secret
+          POSTGRES_DB: nexo_auth
+        ports:
+          - 5437:5432
+        options: >-
+          --health-cmd "pg_isready -U nexo_auth -d nexo_auth"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      TEST_DATABASE_URL: postgres://nexo_auth:ci_only_not_a_secret@127.0.0.1:5437/nexo_auth_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4 # toma la versión de `packageManager`
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Gate completo del repo: typecheck, lint, test, drill, prod:check, docker build, chequeos de la imagen, gitleaks y audit.
+      - run: pnpm verify
+
+  deploy:
+    needs: test
+    # Apagado hasta que exista el VPS: se prende con la variable de repositorio VPS_DEPLOY=true.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.VPS_DEPLOY == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Nunca dos deploys a la vez ni se corta uno a medias.
+    concurrency:
+      group: deploy-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Deploy por SSH
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          SHA: ${{ github.sha }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # shellcheck disable=SC2029 # la expansión del lado del cliente es lo buscado
+          ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes "deploy@${VPS_HOST}" "${REPO_NAME} ${SHA}"

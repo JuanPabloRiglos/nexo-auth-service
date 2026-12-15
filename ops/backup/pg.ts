@@ -58,8 +58,12 @@ export const createDockerPgTools = (options: { container: string; spawn?: SpawnF
           if (stderr.length < STDERR_LIMIT) stderr += chunk.toString('utf8');
         });
         const pending: Promise<unknown>[] = [];
-        if (run.stdout && child.stdout) pending.push(pipeline(child.stdout, run.stdout));
-        else child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
+        if (run.stdout && child.stdout) {
+          // Observada al crearla: si la escritura falla antes del `close`, el rechazo no queda sin manejar (el Promise.all de abajo lo propaga).
+          const piped = pipeline(child.stdout, run.stdout);
+          piped.catch(() => undefined);
+          pending.push(piped);
+        } else child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
         if (run.stdin && child.stdin) {
           // Si el comando termina antes de leer todo (falla), el EPIPE no es el error que importa: lo da el código de salida.
           pending.push(pipeline(run.stdin, child.stdin).catch(() => undefined));
