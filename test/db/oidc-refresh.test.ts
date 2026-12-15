@@ -38,6 +38,7 @@ describe('AUT-16 refresh con rotación y detección de reuse', () => {
   });
   afterEach(async () => {
     vi.useRealTimers();
+    await settleReuseAudits();
     hooks.afterFind = undefined;
     hooks.afterConsume = undefined;
     hooks.beforeTokenSign = undefined;
@@ -66,6 +67,27 @@ describe('AUT-16 refresh con rotación y detección de reuse', () => {
   const refresh = (rt: string, extra: Record<string, string> = {}) =>
     tokenRequest(stack, { grant_type: 'refresh_token', refresh_token: rt, ...extra });
   const reuseRows = () => rows("SELECT * FROM audit_events WHERE action = 'auth.refresh.reuse_detected'");
+  // El audit del reuse es asíncrono y nadie lo espera (src/oidc/index.ts, 'grant.error'): puede insertarse
+  // DESPUÉS de que el request ya respondió. Si cae tras el TRUNCATE del afterEach, aparece en el test siguiente
+  // (AUT-35: AC2 termina con un reuse y su fila llegaba en medio de AC3). Cada intento deja un log sincrónico
+  // (`oidc.refresh_reuse`) y termina en una fila o en un log `refresh reuse audit failed`; se espera a que
+  // todos los intentos del test hayan terminado antes de limpiar.
+  let reuseAttemptsSettled = 0;
+  const settleReuseAudits = async () => {
+    const msgs = () => stack.logs.lines().map((l) => l.msg);
+    const attempts = msgs().filter((m) => m === 'oidc.refresh_reuse').length - reuseAttemptsSettled;
+    const deadline = Date.now() + 10_000;
+    let done = 0;
+    while (Date.now() < deadline) {
+      done = (await reuseRows()).length + msgs().filter((m) => m === 'refresh reuse audit failed').length - reuseFailedSettled;
+      if (done >= attempts) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(done, 'el audit del reuse no terminó antes de limpiar').toBeGreaterThanOrEqual(attempts);
+    reuseAttemptsSettled += attempts;
+    reuseFailedSettled = msgs().filter((m) => m === 'refresh reuse audit failed').length;
+  };
+  let reuseFailedSettled = 0;
   const pollReuseRows = async (expected: number) => {
     let found: any[] = [];
     for (let i = 0; i < 50; i += 1) {
