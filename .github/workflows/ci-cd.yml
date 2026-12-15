@@ -6,10 +6,12 @@ on:
   push:
     branches: [main, dev]
 
-# Por rama/PR: un push nuevo a un PR cancela la corrida vieja de ese PR; en main y dev nunca se corta la corrida en curso
+# Por PR o por rama: un push nuevo a un PR cancela la corrida vieja de ese PR; en main y dev nunca se corta la corrida en curso
 # (si se acumulan varias, GitHub deja solo la pendiente más nueva; un grupo por repo, en cambio, perdería tests de main).
+# El grupo lleva el evento y el número de PR: un run `pull_request` de un PR ya mergeado recibe `github.ref = refs/heads/main`
+# y, con solo la ref, caería en el grupo del push a main y lo cancelaría.
 concurrency:
-  group: ci-cd-${{ github.ref }}
+  group: ci-cd-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

@@ -107,4 +107,4 @@ Con `ops/prod/compose.yaml` el paso 1 lo hace solo `initdb.sh` en el primer arra
 2. Pestaña **Variables**: `VPS_DEPLOY` = `true`. Para apagarlo, borrar la variable o cambiarle el valor.
 3. En el server, la llave pública va en `authorized_keys` con comando forzado (nunca una shell).
 
-Los secrets viven solo en GitHub y en el server, nunca en el repo ni en el workflow. Los runs se agrupan por rama o PR (un push nuevo a un PR cancela el run viejo; en `main` y `dev` nunca se corta la corrida en curso y, si se acumulan varias, queda solo la más nueva pendiente) y los deploys van de a uno y nunca se cortan a medias.
+Los secrets viven solo en GitHub y en el server, nunca en el repo ni en el workflow. Los runs se agrupan por evento y número de PR, o por rama en un push (así el run de un PR ya mergeado, que recibe `refs/heads/main`, no cancela el push a main). Un push nuevo a un PR cancela el run viejo; en `main` y `dev` nunca se corta la corrida en curso y, si se acumulan varias, queda solo la más nueva pendiente; los deploys van de a uno y nunca se cortan a medias.

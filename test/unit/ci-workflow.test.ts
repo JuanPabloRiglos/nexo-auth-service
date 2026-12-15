@@ -9,7 +9,7 @@ describe('ci-cd.yml (AUT-35)', () => {
   it('AUT-35-AC1: dispara en pull_request y push a main y dev, con permisos de solo lectura y sin cancelar corridas', () => {
     expect(workflow).toMatch(/^on:\n {2}pull_request:\n {2}push:\n {4}branches: \[main, dev\]$/m);
     expect(workflow).toMatch(/^permissions:\n {2}contents: read$/m);
-    expect(workflow).toContain('group: ci-cd-${{ github.ref }}');
+    expect(workflow).toContain('group: ci-cd-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}');
     expect(workflow).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
     const deploy = workflow.slice(workflow.indexOf('\n  deploy:'));
     expect(deploy).toMatch(/concurrency:\n {6}group: deploy-\$\{\{ github.repository \}\}\n {6}cancel-in-progress: false/);
