@@ -6,8 +6,8 @@ on:
   push:
     branches: [main, dev]
 
-# Por rama/PR: un push nuevo a un PR cancela la corrida vieja de ese PR; en main y dev nunca se cancela (GitHub descarta
-# la corrida pendiente de un grupo cuando entra otra, así que un grupo por repo perdería tests de main).
+# Por rama/PR: un push nuevo a un PR cancela la corrida vieja de ese PR; en main y dev nunca se corta la corrida en curso
+# (si se acumulan varias, GitHub deja solo la pendiente más nueva; un grupo por repo, en cambio, perdería tests de main).
 concurrency:
   group: ci-cd-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

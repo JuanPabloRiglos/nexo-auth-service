@@ -85,6 +85,15 @@ Con `ops/prod/compose.yaml` el paso 1 lo hace solo `initdb.sh` en el primer arra
 - **IP auditada:** hacer un login fallido desde una red conocida y comprobar con SQL (`SELECT host(ip) FROM audit_events ORDER BY occurred_at DESC LIMIT 1`)
   que `ip` es esa IP pública, no la del edge ni la del gateway. Si sale la del edge, `TRUSTED_PROXIES` o el edge están mal.
 
+## f) Deuda conocida
+
+| Deuda | Cuándo |
+|---|---|
+| Escaneo de la imagen (Trivy) | Con CI |
+| Recalibrar `LOGIN_*`, `SIGNUP_*` y `REQUEST_LIMIT_PER_MIN` con tráfico real | Después del primer mes |
+| Réplicas múltiples de Auth (el freno grueso por IP es en memoria) | Si hace falta escalar |
+| Programar el backup en el servidor, copia fuera del host y gestor de secretos (ver `docs/runbooks/backup-restore.md`, AUT-31) | Al subir |
+
 ## g) CI/CD en GitHub Actions (AUT-35)
 
 `.github/workflows/ci-cd.yml` corre en cada PR y en cada push a `main` o `dev`:
@@ -98,13 +107,4 @@ Con `ops/prod/compose.yaml` el paso 1 lo hace solo `initdb.sh` en el primer arra
 2. Pestaña **Variables**: `VPS_DEPLOY` = `true`. Para apagarlo, borrar la variable o cambiarle el valor.
 3. En el server, la llave pública va en `authorized_keys` con comando forzado (nunca una shell).
 
-Los secrets viven solo en GitHub y en el server, nunca en el repo ni en el workflow. Los runs se agrupan por rama o PR (un push nuevo a un PR cancela el run viejo; en `main` y `dev` no se cancela nada) y los deploys van de a uno y nunca se cortan a medias.
-
-## f) Deuda conocida
-
-| Deuda | Cuándo |
-|---|---|
-| Escaneo de la imagen (Trivy) | Con CI |
-| Recalibrar `LOGIN_*`, `SIGNUP_*` y `REQUEST_LIMIT_PER_MIN` con tráfico real | Después del primer mes |
-| Réplicas múltiples de Auth (el freno grueso por IP es en memoria) | Si hace falta escalar |
-| Programar el backup en el servidor, copia fuera del host y gestor de secretos (ver `docs/runbooks/backup-restore.md`, AUT-31) | Al subir |
+Los secrets viven solo en GitHub y en el server, nunca en el repo ni en el workflow. Los runs se agrupan por rama o PR (un push nuevo a un PR cancela el run viejo; en `main` y `dev` nunca se corta la corrida en curso y, si se acumulan varias, queda solo la más nueva pendiente) y los deploys van de a uno y nunca se cortan a medias.
